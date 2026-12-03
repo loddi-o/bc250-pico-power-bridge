@@ -1,0 +1,3 @@
+DS5-Linux-Bridge (https://github.com/kungaa/ds5-linux-bridge)
+tag v2.3.0-beta.1, commit 1e15ea2d47d302437580c3b13850ec937cbc1c88
+lib/opus: https://github.com/xiph/opus commit 2d862ea14b233e5a3f3afaf74d96050691af3cd5 (scaricata da strumenti/prepara_ambiente.ps1)

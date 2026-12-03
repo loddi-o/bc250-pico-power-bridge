@@ -1,0 +1,530 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -73,7 +73,12 @@
+ # latency-critical) and WiFi share one chip + one PIO-SPI bus -- see the
+ # audio-contention notes. Turning this OFF leaves NO config UI (settings keep
+ # their flash values); it exists for a zero-WiFi minimal build only.
+-option(ENABLE_WIFI_WOL "Serve the config page + send Wake-on-LAN over the onboard CYW43 Wi-Fi (STA mode)" ON)
++# PS250: il WiFi non deve MAI essere attivo (la radio resta tutta al Bluetooth). Le impostazioni
++# passano dal servizio USB di src/ps250 (app AppImage / plugin Decky). Default OFF e rifiuto di ON.
++option(ENABLE_WIFI_WOL "Serve the config page + send Wake-on-LAN over the onboard CYW43 Wi-Fi (STA mode)" OFF)
++if (ENABLE_WIFI_WOL)
++    message(FATAL_ERROR "PS250: il WiFi deve restare spento. Configura con -DENABLE_WIFI_WOL=OFF")
++endif ()
+ # Over-the-air updates from GitHub Releases (src/ota.cpp). The dongle reboots
+ # into a dedicated OTA mode (BT/audio never initialised -> heap free for TLS,
+ # core1 never launched -> flash writes need no lockout), pulls the release
+@@ -109,7 +114,9 @@
+     set(ENABLE_VERBOSE_VALUE 0)
+ endif ()
+ add_compile_definitions(ENABLE_VERBOSE=${ENABLE_VERBOSE_VALUE})
+-option(ENABLE_BATT_LED "Blink Pico LED when DualSense battery is low (<=10%)" ON)
++# PS250: spento. Il LED del Pico sta dentro il case e non si vede; ogni lampeggio e' un ioctl SPI
++# al CYW43 che ferma il ciclo principale. La batteria la segnala il plugin Decky.
++option(ENABLE_BATT_LED "Blink Pico LED when DualSense battery is low (<=10%)" OFF)
+ if (ENABLE_BATT_LED)
+         set(ENABLE_BATT_LED_VALUE 1)
+ else ()
+@@ -165,6 +172,39 @@
+         src/ram_mem.c
+ )
+ 
++# --- PS250 -------------------------------------------------------------------
++# Power bridge della BC250 (tasto, sensore, PS_ON, anello LED, combinazioni), servizio USB per
++# l'app, salvataggio differito, aggiornamento senza BOOTSEL. Tutto sul core 0, fuori dai
++# percorsi per pacchetto. Il registro in RAM di DS5-Linux-Bridge (weblog.cpp) si compila anche
++# senza WiFi: l'app lo legge via USB.
++target_sources(ds5-bridge PRIVATE
++        src/weblog.cpp
++        src/ps250/aggiornamento.cpp
++        src/ps250/alimentazione.cpp
++        src/ps250/bootsel_gesti.cpp
++        src/ps250/caricamento.cpp
++        src/ps250/combo_pad.cpp
++        src/ps250/conta_click.cpp
++        src/ps250/led_effetti.cpp
++        src/ps250/led_tasto.cpp
++        src/ps250/log_ps250.cpp
++        src/ps250/pb_dongle_dlb.cpp
++        src/ps250/politiche.cpp
++        src/ps250/power_bridge.cpp
++        src/ps250/ps250.cpp
++        src/ps250/salvataggio.cpp
++        src/ps250/servizio_usb.cpp
++        src/ps250/tasto.cpp
++        src/ps250/uart_asincrona.cpp
++)
++target_compile_definitions(ds5-bridge PRIVATE PS250_REGISTRO_USB)
++target_link_libraries(ds5-bridge
++        hardware_adc
++        hardware_pwm
++        pico_bootrom
++        pico_sha256
++)
++
+ # MULTI_SLOT_COUNT reaches every source (btstack_config.h / tusb_config.h /
+ # slots.h mirror a =1 fallback for safety). Global add_compile_definitions is
+ # NOT enough: BTstack + TinyUSB sources compile inside the ds5-bridge target
+@@ -433,9 +473,10 @@
+     )
+ endif()
+ 
+-set(VERSION "dev" CACHE STRING "Program version string")
++set(VERSION "ps250-dev" CACHE STRING "Program version string")
+ 
+-pico_set_program_name(ds5-bridge "ds5-bridge")
++pico_set_program_name(ds5-bridge "PS250")
++pico_set_program_description(ds5-bridge "PS250: DS5-Linux-Bridge v2.3.0-beta.1 senza WiFi + power bridge BC250")
+ pico_set_program_version(ds5-bridge "${VERSION}")
+ 
+ # Diagnostics go over UART0 only (GP0 TX, 115200 8N1). No USB stdio: USB-CDC
+@@ -479,6 +520,16 @@
+             -P ${CMAKE_SOURCE_DIR}/cmake/ota_size_check.cmake
+         COMMENT "OTA size guard: image must fit below the 2 MB staging offset"
+         VERBATIM)
++else ()
++    # PS250: stesso limite per l'aggiornamento dall'app (area di appoggio da 2 MB alla
++    # configurazione): un firmware piu' grande non si potrebbe installare senza BOOTSEL.
++    add_custom_command(TARGET ds5-bridge POST_BUILD
++        COMMAND ${CMAKE_COMMAND}
++            -DBIN=$<TARGET_FILE_DIR:ds5-bridge>/ds5-bridge.bin
++            -DLIMIT=2080768
++            -P ${CMAKE_SOURCE_DIR}/cmake/ota_size_check.cmake
++        COMMENT "PS250: l'immagine deve stare nell'area di appoggio dell'aggiornamento"
++        VERBATIM)
+ endif ()
+ 
+ # --- Selective RAM relocation ------------------------------------------------
+diff -ruN a/src/audio.cpp b/src/audio.cpp
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -73,6 +73,10 @@
+     bt_write(tier_audio_slot(), pkt, sizeof(pkt));
+ }
+ 
++bool audio_mic_attivo() {
++    return mic_active;
++}
++
+ void audio_set_mic_active(bool active) {
+     if (mic_active == active) return;
+     mic_active = active;
+diff -ruN a/src/audio.h b/src/audio.h
+--- a/src/audio.h
++++ b/src/audio.h
+@@ -12,6 +12,8 @@
+ void core1_entry();
+ void set_headset(bool state);
+ void audio_set_mic_active(bool active);
++// PS250: l'host ha aperto il microfono del DualSense (per lo stato nell'app).
++bool audio_mic_attivo();
+ void mic_add_queue(uint8_t *data);
+ 
+ #endif //DS5_BRIDGE_AUDIO_H
+diff -ruN a/src/bt.cpp b/src/bt.cpp
+--- a/src/bt.cpp
++++ b/src/bt.cpp
+@@ -25,6 +25,7 @@
+ #include "dse.h"
+ #include "wake.h"
+ #include "pico/util/queue.h"
++#include "ps250/power_bridge.h"
+ #if ENABLE_BATT_LED
+ #include "battery_led.h"
+ #endif
+@@ -98,6 +99,10 @@
+ 
+ static bt_slot slots[BT_MAX_SLOTS];
+ 
++// PS250: RSSI per slot, fuori da bt_slot per non cambiarne la disposizione in memoria.
++// 127 = non disponibile.
++static int8_t ps250_rssi[BT_MAX_SLOTS];
++
+ static bt_slot *slot_by_handle(hci_con_handle_t handle) {
+     if (handle == HCI_CON_HANDLE_INVALID) return nullptr;
+     for (auto &s : slots) {
+@@ -238,6 +243,10 @@
+     return false;
+ }
+ 
++bool bt_setup_attivo() {
++    return bt_setup_in_progress();
++}
++
+ // Persistent blacklist of controllers the user forgot via the web UI. Survives
+ // power-cycles via BTstack TLV flash. Without it, forgetting a controller that
+ // is connected (or actively paging us to auto-reconnect) is futile: the
+@@ -290,6 +299,12 @@
+     return true;
+ }
+ 
++void bt_disconnect_all() {
++    for (auto &s : slots) {
++        bt_disconnect_slot(&s);
++    }
++}
++
+ // Keep the radio connectable exactly while an ADMITTABLE free slot exists
+ // (capacity is 1 when multi is disabled). Discoverable tracks connectable
+ // (pads page us directly; discoverable is only relevant during their own
+@@ -714,6 +729,16 @@
+     out->charging = (st == 0x1 || st == 0x2); // charging or full
+ }
+ 
++void bt_richiedi_rssi() {
++    for (auto &s : slots) {
++        if (s.acl_handle != HCI_CON_HANDLE_INVALID) gap_read_rssi(s.acl_handle);
++    }
++}
++
++int8_t bt_rssi(uint8_t slot) {
++    return slot < BT_MAX_SLOTS ? ps250_rssi[slot] : 127;
++}
++
+ void bt_l2cap_init() {
+     l2cap_event_callback_registration.callback = &l2cap_packet_handler;
+     l2cap_add_event_handler(&l2cap_event_callback_registration);
+@@ -726,6 +751,7 @@
+ }
+ 
+ int bt_init() {
++    for (auto &r : ps250_rssi) r = 127;
+     for (auto &s : slots) {
+         // Depth 8 (was 10): 4 slots x 400 B elements come out of a heap with
+         // single-digit-KB margin next to the opus states (see core1_entry).
+@@ -890,7 +916,11 @@
+         case HCI_EVENT_COMMAND_COMPLETE: {
+             const uint8_t status = hci_event_command_complete_get_return_parameters(packet)[0];
+             const uint16_t opcode = hci_event_command_complete_get_command_opcode(packet);
+-            printf("[HCI] CmdComplete %s(0x%04X) status=0x%02X\n", opcode_to_str(opcode), opcode, status);
++            // PS250: la lettura dell'RSSI (ogni 2 s con l'app aperta) non si registra: riempirebbe il
++            // registro e la UART.
++            if (opcode != HCI_OPCODE_HCI_READ_RSSI) {
++                printf("[HCI] CmdComplete %s(0x%04X) status=0x%02X\n", opcode_to_str(opcode), opcode, status);
++            }
+             break;
+         }
+ 
+@@ -1094,6 +1124,15 @@
+             break;
+         }
+ 
++        case GAP_EVENT_RSSI_MEASUREMENT: {
++            // PS250: risposta a bt_richiedi_rssi() (servizio USB, solo con l'app aperta).
++            const hci_con_handle_t handle = gap_event_rssi_measurement_get_con_handle(packet);
++            if (bt_slot *s = slot_by_handle(handle)) {
++                ps250_rssi[slot_index(s)] = static_cast<int8_t>(gap_event_rssi_measurement_get_rssi(packet));
++            }
++            break;
++        }
++
+         case HCI_EVENT_DISCONNECTION_COMPLETE: {
+             const hci_con_handle_t handle = hci_event_disconnection_complete_get_connection_handle(packet);
+             const uint8_t reason = hci_event_disconnection_complete_get_reason(packet);
+@@ -1105,6 +1144,9 @@
+                 const bool was_audio_slot = (slot == tier_audio_slot());
+                 printf("[HCI] Slot %d disconnected\n", slot);
+                 slot_clear(s);
++                // PS250: RSSI non piu' valido, power bridge informato (solo log).
++                ps250_rssi[slot] = 127;
++                pb_controller_disconnesso(slot, reason);
+                 // Neutralize the slot's USB input buffer: in the MULTI variant
+                 // the interface stays visible, and a pad that dropped mid-press
+                 // must not leave its last buttons frozen "held" on the host.
+@@ -1712,6 +1754,11 @@
+ 
+ void init_feature(uint8_t slot) {
+     if (slot >= BT_MAX_SLOTS) return;
++    // PS250: un controller ha appena aperto il canale HID (init_feature si chiama una volta per
++    // connessione, da "HID Interrupt opened"). A macchina spenta il power bridge accende la BC250
++    // (wake on controller). Qui e non in l2cap_packet_handler, che smista anche i pacchetti di
++    // dati e deve restare identica all'originale.
++    pb_controller_connesso(slot, slots[slot].addr, slots[slot].new_pair);
+     get_feature_data(slot, 0x09, 20);
+     get_feature_data(slot, 0x20, 64);
+     get_feature_data(slot, 0x22, 64);
+diff -ruN a/src/bt.h b/src/bt.h
+--- a/src/bt.h
++++ b/src/bt.h
+@@ -138,4 +138,21 @@
+ // from the HID-open hot path). Call every main-loop iteration.
+ void bt_blacklist_persist_if_dirty();
+ 
++//--------------------------------------------------------------------+
++// PS250 (power bridge e servizio USB per l'app)
++//--------------------------------------------------------------------+
++
++// Disconnette tutti i controller (il DualSense si spegne, abbinamenti conservati).
++void bt_disconnect_all();
++
++// Connessione o setup HID in corso su uno slot (in quei momenti niente scritture in flash).
++bool bt_setup_attivo();
++
++// Chiede al chip l'RSSI di ogni controller connesso (risposta asincrona). Lo chiama il
++// servizio USB al massimo ogni 2 s, solo mentre l'app e' aperta.
++void bt_richiedi_rssi();
++
++// Ultimo RSSI dello slot (0 = nella fascia ideale, negativo = debole), 127 se non disponibile.
++int8_t bt_rssi(uint8_t slot);
++
+ #endif //DS5_BRIDGE_BT_H
+diff -ruN a/src/config.cpp b/src/config.cpp
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -93,6 +93,9 @@
+ static_assert(offsetof(Config_body, multi_enabled) == 235);
+ static_assert(offsetof(Config_body, weblog_enabled) == 236);
+ static_assert(offsetof(Config_body, wifi_auth_mode) == 237);
++static_assert(offsetof(Config_body, ps250_aggiorna_al_collegamento) == 238);
++static_assert(offsetof(Config_body, ps250_amplificazione_altoparlante) == 239);
++static_assert(offsetof(Config_body, ps250_riservato) == 240);
+ 
+ // CRC over the first `len` bytes of the body. `len` is the stored size, so an
+ // older/shorter blob still validates against the bytes it actually wrote.
+@@ -208,6 +211,10 @@
+   if (body->wifi_auth_mode > CONFIG_WIFI_AUTH_WPA3) {
+     body->wifi_auth_mode = CONFIG_WIFI_AUTH_WPA2;
+   }
++  // PS250: flag di aggiornamento booleano; default 0 (disarmato).
++  if (body->ps250_aggiorna_al_collegamento > 1) body->ps250_aggiorna_al_collegamento = 0;
++  // PS250: amplificazione dell'altoparlante del pad, 0 = predefinito, 1-8 = valore 0-7.
++  if (body->ps250_amplificazione_altoparlante > 8) body->ps250_amplificazione_altoparlante = 0;
+ }
+ 
+ // Reset the in-RAM config to all defaults (does NOT touch flash). Most fields
+@@ -448,6 +455,11 @@
+   config.body.wifi_provisioned = (config.body.wifi_ssid[0] != '\0') ? 1 : 0;
+ }
+ 
++void config_imposta(const Config_body &nuova) {
++  config.body = nuova;
++  config_valid();
++}
++
+ void set_config(const Config_body &new_config) {
+   config.body = new_config;
+   config_valid();
+diff -ruN a/src/config.h b/src/config.h
+--- a/src/config.h
++++ b/src/config.h
+@@ -132,6 +132,16 @@
+     // so migrated configs preserve the pre-WPA3 connection behavior. WPA3
+     // means Personal/SAE; open networks ignore this field.
+     uint8_t wifi_auth_mode;               // CONFIG_WIFI_AUTH_WPA2/WPA3
++    // --- PS250 (offset 238, append-only come sopra) ---
++    // Flag "modalita' aggiornamento al prossimo collegamento": con 1 il Pico entra nel
++    // bootloader appena un computer lo enumera mentre la BC250 e' spenta (src/ps250/aggiornamento.h).
++    // Si azzera prima del salto. Un blob piu' vecchio lo riempie di zeri: disarmato.
++    uint8_t ps250_aggiorna_al_collegamento; // bool
++    // Amplificazione dell'altoparlante integrato del pad (AudioControl2.SpeakerCompPreGain del
++    // DualSense, 0-7). 0 = predefinito (2, come DS5-Linux-Bridge e hid-playstation), 1-8 = valore 0-7:
++    // un blob piu' vecchio (zeri) resta al predefinito.
++    uint8_t ps250_amplificazione_altoparlante;
++    uint8_t ps250_riservato[6];             // impostazioni PS250 future (zero)
+ };
+ 
+ struct __attribute__((packed)) Config {
+@@ -151,6 +161,9 @@
+ const Config_body& get_config();
+ void config_valid();
+ void set_config(const Config_body &new_config);
++// PS250: come set_config() ma senza toccare il LED del Pico (nessun comando al chip radio): la
++// usa il servizio USB dentro la richiesta, il LED lo sistema dopo nel ciclo principale.
++void config_imposta(const Config_body &nuova);
+ 
+ // Bond-name table (nicknames keyed by Bluetooth address). These mutate the
+ // in-RAM config; the caller persists with config_save() when ready.
+diff -ruN a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -23,6 +23,7 @@
+ #include "tier.h"
+ #include "weblog.h"
+ #include "wifi_net.h"
++#include "ps250/ps250.h"
+ 
+ #if ENABLE_BATT_LED
+ #include "battery_led.h"
+@@ -510,6 +511,10 @@
+ }
+ 
+ int main() {
++  // PS250: prima di tutto, anche dell'overclock: avvio sicuro di GP8 (PS_ON della BC250) e
++  // anello LED spento.
++  ps250_init_precoce();
++
+ #if SYS_CLOCK_KHZ != 150000
+   // Overclock path. 200 MHz is stable on RP2350 at the SDK-default 1.10V core
+   // voltage (this is RP Pi's own 200 MHz operating point), so we do NOT raise
+@@ -644,6 +649,9 @@
+     printf("[BOOT] AP onboarding mode: skipping BT + audio (radio handed to SoftAP)\n");
+   }
+ 
++  // PS250: power bridge, servizio USB e aggiornamento, prima della prima enumerazione USB.
++  ps250_init();
++
+ #ifdef ENABLE_WAKE_HID
+   // Enumerate immediately as the MINIMAL variant (inert HID placeholder, plus
+   // the boot keyboard if the runtime toggle is on), even before any controller
+@@ -701,6 +709,9 @@
+ #if ENABLE_BATT_LED
+     battery_led_tick();
+ #endif
++    // PS250: power bridge, servizio USB, salvataggio, aggiornamento. Dopo i percorsi
++    // critici di questo giro (report HID, audio); non blocca mai.
++    ps250_task();
+     // Yield only when the hot paths are idle; otherwise keep draining USB/BT.
+     if (!tud_audio_available() && !bt_send_pending()) {
+       sleep_us(250);
+diff -ruN a/src/state_mgr.cpp b/src/state_mgr.cpp
+--- a/src/state_mgr.cpp
++++ b/src/state_mgr.cpp
+@@ -89,12 +89,30 @@
+     apply_effective_mute();
+ }
+ 
++// PS250: preamplificatore dell'altoparlante (3 bit bassi del byte AudioControl2). Il predefinito
++// e' quello di state_init_data (2); l'app lo cambia con state_imposta_preamp_altoparlante().
++static constexpr size_t kAudioControl2Offset = 37;
++static uint8_t preamp_altoparlante = state_init_data[kAudioControl2Offset] & 0x07;
++
++static void applica_preamp(uint8_t slot) {
++    uint8_t &b = state[slot][kAudioControl2Offset];
++    b = static_cast<uint8_t>((b & ~0x07) | preamp_altoparlante);
++}
++
+ void state_slot_reset(uint8_t slot) {
+     if (slot >= BT_MAX_SLOTS) return;
+     memcpy(state[slot], state_init_data, sizeof(state_init_data));
+ #if BT_MAX_SLOTS > 1
+     state[slot][kPlayerIndicatorsOffset] = slot_player_leds[slot];
+ #endif
++    applica_preamp(slot);
++}
++
++void state_imposta_preamp_altoparlante(uint8_t valore) {
++    preamp_altoparlante = valore & 0x07;
++    for (uint8_t slot = 0; slot < BT_MAX_SLOTS; slot++) {
++        applica_preamp(slot);
++    }
+ }
+ 
+ void state_init() {
+diff -ruN a/src/state_mgr.h b/src/state_mgr.h
+--- a/src/state_mgr.h
++++ b/src/state_mgr.h
+@@ -15,6 +15,9 @@
+ // the next controller seated there doesn't inherit the previous pad's
+ // rumble/trigger/lightbar state.
+ void state_slot_reset(uint8_t slot);
++// PS250: preamplificatore dell'altoparlante integrato (AudioControl2.SpeakerCompPreGain, 0-7),
++// applicato a tutti gli slot e mantenuto alle riconnessioni. Non tocca state_get/state_update.
++void state_imposta_preamp_altoparlante(uint8_t valore);
+ // Copy the cached 63-byte state for `slot` into `data` (which must be at
+ // least `size` bytes). Despite the historical name, this is a *getter* — host
+ // inputs go through state_update(), not here.
+diff -ruN a/src/usb_descriptors.cpp b/src/usb_descriptors.cpp
+--- a/src/usb_descriptors.cpp
++++ b/src/usb_descriptors.cpp
+@@ -28,6 +28,8 @@
+ #include "audio.h"
+ #include "config.h"
+ #include "slots.h"
++#include "ps250/protocollo.h"
++#include "ps250/servizio_usb.h"
+ 
+ bool ds_mode() {
+     if (get_config().controller_mode == 2) {
+@@ -1576,6 +1578,10 @@
+ // platform capability, then issues this vendor request to fetch the
+ // descriptor set itself.
+ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request) {
++    // PS250: servizio USB per l'app (bRequest 0x50), in tutte le fasi del trasferimento.
++    if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR && request->bRequest == PS250_RICHIESTA) {
++        return ps250_servizio_usb(rhport, stage, request);
++    }
+     if (stage != CONTROL_STAGE_SETUP) return true;
+     if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_VENDOR) return false;
+     if (request->bRequest == MS_OS_20_VENDOR_CODE && request->wIndex == 7) {
+diff -ruN a/src/wake.cpp b/src/wake.cpp
+--- a/src/wake.cpp
++++ b/src/wake.cpp
+@@ -218,6 +218,15 @@
+ static volatile bool     power_off_armed = false;
+ static volatile uint64_t power_off_armed_at_us = 0;
+ static constexpr uint64_t POWER_OFF_DEBOUNCE_US = 10ULL * 1000000ULL; // 10 s
++// PS250: riavvio forzato della BC250 in corso, i controller devono restare connessi.
++static volatile bool     power_off_sospeso = false;
++
++void wake_sospendi_spegnimento_pad(bool sospeso) {
++    critical_section_enter_blocking(&wake_cs);
++    power_off_sospeso = sospeso;
++    power_off_armed = false;
++    critical_section_exit(&wake_cs);
++}
+ 
+ extern "C" void tud_suspend_cb(bool remote_wakeup_en) {
+     WAKE_DBG("tud_suspend_cb remote_wakeup_en=%d prev_state=%s",
+@@ -235,7 +244,7 @@
+     // wake_cs to prevent a torn read across the two 32-bit halves.
+     critical_section_enter_blocking(&wake_cs);
+     power_off_armed_at_us = time_us_64();
+-    power_off_armed = true;
++    power_off_armed = !power_off_sospeso;
+     critical_section_exit(&wake_cs);
+ 
+     // Unconditionally re-arm on suspend. If a previous wake attempt hung
+diff -ruN a/src/wake.h b/src/wake.h
+--- a/src/wake.h
++++ b/src/wake.h
+@@ -18,6 +18,9 @@
+ // advancing the wake-FSM. Called by usb_variant_task() while a variant swap is
+ // desired but gated by host_suspended. Returns true if a resume was issued.
+ bool wake_request_bus_resume(void);
++// PS250: durante il riavvio forzato della BC250 l'USB dell'host resta sospeso per qualche
++// secondo; con true DS5-Linux-Bridge non spegne i controller 10 s dopo la sospensione.
++void wake_sospendi_spegnimento_pad(bool sospeso);
+ #else
+ static inline void wake_init(void) {}
+ static inline void wake_on_bt_input(const uint8_t *, uint16_t) {}
+@@ -26,6 +29,7 @@
+ static inline void wake_task(void) {}
+ static inline void wake_reset_for_variant_swap(void) {}
+ static inline bool wake_request_bus_resume(void) { return false; }
++static inline void wake_sospendi_spegnimento_pad(bool) {}
+ #endif
+ 
+ #endif //DS5_BRIDGE_WAKE_H
+diff -ruN a/src/weblog.cpp b/src/weblog.cpp
+--- a/src/weblog.cpp
++++ b/src/weblog.cpp
+@@ -10,7 +10,7 @@
+ 
+ #include "weblog.h"
+ 
+-#ifdef ENABLE_WIFI_WOL
++#if defined(ENABLE_WIFI_WOL) || defined(PS250_REGISTRO_USB)
+ 
+ #include <cstdint>
+ 
+diff -ruN a/src/weblog.h b/src/weblog.h
+--- a/src/weblog.h
++++ b/src/weblog.h
+@@ -12,7 +12,7 @@
+ #ifndef DS5_BRIDGE_WEBLOG_H
+ #define DS5_BRIDGE_WEBLOG_H
+ 
+-#ifdef ENABLE_WIFI_WOL
++#if defined(ENABLE_WIFI_WOL) || defined(PS250_REGISTRO_USB)
+ 
+ // Prepare the capture driver (registered DISABLED). Call once, right after
+ // board_init(), so weblog_set_enabled(true) can start capturing as early as
+@@ -35,6 +35,6 @@
+ static inline void weblog_set_enabled(bool) {}
+ static inline bool weblog_enabled() { return false; }
+ static inline int weblog_snapshot(char *, int) { return 0; }
+-#endif // ENABLE_WIFI_WOL
++#endif // ENABLE_WIFI_WOL || PS250_REGISTRO_USB
+ 
+ #endif // DS5_BRIDGE_WEBLOG_H
