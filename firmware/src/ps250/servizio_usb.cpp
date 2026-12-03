@@ -9,6 +9,7 @@
 
 #include "aggiornamento.h"
 #include "audio.h"
+#include "audio_solo.h"
 #include "bt.h"
 #include "config.h"
 #include "log_ps250.h"
@@ -126,7 +127,10 @@ static uint16_t info(uint8_t *out) {
     memcpy(i.magic, "PS25", 4);
     i.protocollo = PS250_PROTOCOLLO;
     i.slot_max = pb_slot_max();
-    i.capacita = CAP_AGGIORNAMENTO_APP | CAP_FLAG_BOOTSEL | CAP_REGISTRO | CAP_RSSI;
+    i.capacita = CAP_FLAG_BOOTSEL | CAP_REGISTRO | CAP_RSSI;
+    if (aggiornamento_capacita() > 0) i.capacita |= CAP_AGGIORNAMENTO_APP;
+    if (aggiornamento_ab()) i.capacita |= CAP_AB;
+    i.capacita |= CAP_AUDIO_SOLO;
     if (pb_slot_max() > 1) i.capacita |= CAP_MULTI;
     i.staging_max = aggiornamento_capacita();
     strncpy(i.versione, PICO_PROGRAM_VERSION_STRING, sizeof i.versione - 1);
@@ -244,6 +248,20 @@ static uint8_t rispondi(uint8_t comando, uint16_t indice, uint16_t *lunghezza) {
             *lunghezza = sizeof c;
             return ERR_NESSUNO;
         }
+        case CMD_SLOT: {
+            SlotPs250 s{};
+            aggiornamento_leggi_slot(&s);
+            memcpy(risposta, &s, sizeof s);
+            *lunghezza = sizeof s;
+            return ERR_NESSUNO;
+        }
+        case CMD_AUDIO_SOLO: {
+            AudioSoloPs250 a{};
+            audio_solo_leggi(a);
+            memcpy(risposta, &a, sizeof a);
+            *lunghezza = sizeof a;
+            return ERR_NESSUNO;
+        }
     }
     return ERR_COMANDO;
 }
@@ -317,6 +335,7 @@ static uint8_t prepara(uint8_t comando, uint16_t indice, uint16_t lunghezza) {
         case CMD_RINOMINA:      attesa = BT_ADDR_LEN + CONFIG_BOND_NAME_LEN; break;
         case CMD_DIMENTICA:     attesa = BT_ADDR_LEN; break;
         case CMD_CARICA_INIZIO: attesa = sizeof(CaricaInizio); break;
+        case CMD_AUDIO_IMPOSTA: attesa = sizeof(ImpostazioniAudioSolo); break;
         case CMD_CARICA_BLOCCO: return aggiornamento_prepara_blocco(indice, lunghezza, &destinazione);
         case CMD_SALVA_ORA:
         case CMD_PREDEFINITE:
@@ -327,7 +346,10 @@ static uint8_t prepara(uint8_t comando, uint16_t indice, uint16_t lunghezza) {
         case CMD_BOOTSEL_ORA:
         case CMD_CARICA_FINE:
         case CMD_CARICA_ANNULLA:
-        case CMD_INSTALLA_ORA:  attesa = 0; break;
+        case CMD_INSTALLA_ORA:
+        case CMD_TORNA_PRECEDENTE:
+        case CMD_AUDIO_ENTRA:
+        case CMD_AUDIO_ESCI:    attesa = 0; break;
         default:                return ERR_COMANDO;
     }
     static_assert(BT_ADDR_LEN + CONFIG_BOND_NAME_LEN <= sizeof dati, "dati troppo piccolo");
@@ -382,6 +404,17 @@ static uint8_t esegui(uint8_t comando, uint16_t indice, const uint8_t *buf, uint
             return ERR_NESSUNO;
         case CMD_INSTALLA_ORA:
             return aggiornamento_installa_ora();
+        case CMD_TORNA_PRECEDENTE:
+            return aggiornamento_torna_precedente();
+        case CMD_AUDIO_IMPOSTA: {
+            ImpostazioniAudioSolo imp;
+            memcpy(&imp, buf, sizeof imp);
+            return audio_solo_imposta(imp);
+        }
+        case CMD_AUDIO_ENTRA:
+            return audio_solo_entra();
+        case CMD_AUDIO_ESCI:
+            return audio_solo_esci();
     }
     return ERR_COMANDO;
 }

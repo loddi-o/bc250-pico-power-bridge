@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The controller-and-bolt mark of the recovery page, on a round dark background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#1B2838" android:pathData="M12,0a12,12 0 1,0 0.01,0Z" />
+    <group android:scaleX="0.72" android:scaleY="0.72" android:translateX="3.36" android:translateY="3.6">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round"
+            android:pathData="M7.5,8h9a4.5,4.5 0 0 1 4.4,3.6l0.9,4.6a2.6,2.6 0 0 1 -4.5,2.2L15.6,16H8.4l-1.7,2.4a2.6,2.6 0 0 1 -4.5,-2.2l0.9,-4.6A4.5,4.5 0 0 1 7.5,8Z" />
+        <path android:strokeColor="#1A9FFF" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round"
+            android:pathData="M12.6,3.2L11,6h2l-1.6,2.8" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round"
+            android:pathData="M7,11.2v2.6M5.7,12.5h2.6" />
+    </group>
+</vector>

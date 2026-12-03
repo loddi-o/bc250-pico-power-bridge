@@ -5,6 +5,7 @@
 
 #include "power_bridge.h"
 
+#include "audio_solo.h"
 #include "combo_pad.h"
 #include "led_tasto.h"
 #include "log_ps250.h"
@@ -28,6 +29,9 @@ static uint16_t sensore_mv = 0;
 static bool leggi_sensore() {
     adc_select_input(PIN_SENSORE - 26);
     sensore_mv = static_cast<uint16_t>(adc_read() * 3300u / 4095u);
+#if defined(PS250_PROVA_BANCO) && PS250_PROVA_BANCO == 3
+    sensore_mv = 3300;  // PROVA AL BANCO: Pico senza BC250, GP26 letto come alto (BC250 accesa)
+#endif
     return sensore_mv > SOGLIA_SENSORE_MV;
 }
 
@@ -131,10 +135,12 @@ void pb_controller_connesso(uint8_t slot, const uint8_t mac[6], bool nuovo) {
               mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], nuovo ? "nuovo abbinamento" : "riconnessione");
     conn_nuovo = nuovo;
     conn_in_attesa = true;
+    audio_solo_controller_connesso(slot);
 }
 
 void pb_controller_disconnesso(uint8_t slot, uint8_t motivo) {
     ps250_log("controller dello slot %u disconnesso (motivo 0x%02X)", slot, motivo);
+    audio_solo_controller_disconnesso(slot);
 }
 
 // Riavvio forzato: i controller restano connessi mentre la BC250 e' senza corrente. Finito il
@@ -180,7 +186,11 @@ static void leggi_combinazioni(uint32_t ora) {
     }
 }
 
-void pb_task(bool aggiornamento) {
+void pb_blocca_accensione(bool bloccata) {
+    alimentazione.blocca_accensione(bloccata);
+}
+
+void pb_task(bool aggiornamento, bool installazione) {
     const uint32_t ora = ora_ms();
 
     const EventoTasto ev = tasto.aggiorna(leggi_tasto(), ora);
@@ -214,7 +224,7 @@ void pb_task(bool aggiornamento) {
     for (const auto &c : combo) avviso = avviso || c.avviso_attivo();
     const ModoLed m = led_tasto_task(ora, alimentazione.macchina_accesa(), pb_finestra_abbinamento(),
                                      alimentazione.ms_da_accensione(ora), alimentazione.ms_da_spegnimento(ora),
-                                     avviso, aggiornamento);
+                                     avviso, aggiornamento, installazione);
     if (m != modo_led) {
         modo_led = m;
         ps250_log("anello LED: %s", nome_modo_led(m));
@@ -227,6 +237,7 @@ bool pb_sensore_alto() { return sensore_alto; }
 uint16_t pb_sensore_mv() { return sensore_mv; }
 ModoLed pb_modo_led() { return modo_led; }
 bool pb_accensione_in_attesa() { return alimentazione.accensione_in_attesa(); }
+bool pb_macchina_accesa() { return alimentazione.macchina_accesa(); }
 uint32_t pb_ms_da_accensione() { return alimentazione.ms_da_accensione(ora_ms()); }
 uint32_t pb_ms_da_spegnimento() { return alimentazione.ms_da_spegnimento(ora_ms()); }
 

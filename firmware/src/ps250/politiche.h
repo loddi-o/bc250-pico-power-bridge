@@ -37,9 +37,24 @@ bool deve_salvare(bool sporco, bool forzato, int pad_connessi, bool setup_bt, St
 bool deve_entrare_in_bootsel(bool armato, uint32_t ms_host_attivo, StatoMacchina st, bool sensore_alto,
                              int pad_connessi);
 
-// Installazione del firmware caricato e verificato.
-//   subito:            comando INSTALLA_ORA dell'app (salta l'attesa di 5 s)
+// Installazione del firmware caricato e verificato. Si installa solo a BC250 spenta e senza
+// controller, dopo un'attesa prudente: l'USB della BC250 tiene acceso il Pico ancora un po' dopo
+// lo spegnimento e la tensione deve scendere prima che si installi qualcosa.
+//   ms_da_spegnimento: da quando GP8 e' andato basso
+//   ms_sensore_basso:  da quanto GP26 e' basso senza interruzioni (se risale si riparte da 0)
+//   L'attesa (T_INSTALLA_DOPO_SPENTA_MS) vale anche per INSTALLA_ORA dell'app.
+bool attesa_installazione(bool pronto, StatoMacchina st, bool sensore_alto, int pad_connessi, bool setup_bt);
 bool deve_installare(bool pronto, StatoMacchina st, bool sensore_alto, int pad_connessi, bool setup_bt,
-                     uint32_t ms_da_spegnimento, bool subito);
+                     uint32_t ms_da_spegnimento, uint32_t ms_sensore_basso);
+
+// Conferma ("buy") di un firmware appena installato, che il bootrom avvia in prova (TBYB): se
+// non viene confermato, al riavvio successivo torna quello di prima.
+//   sano:                  Bluetooth pronto, USB avviato, abbinamenti leggibili
+//   ms_da_avvio:           da quanto gira il ciclo principale
+//   accensione_richiesta:  qualcuno vuole accendere la BC250 (tasto o controller), oppure e' gia'
+//                          accesa: niente attese, una ricaduta sul firmware vecchio la spegnerebbe
+//   flash_libera:          nessun controller connesso (la conferma riscrive un settore di flash)
+enum class Conferma : uint8_t { ASPETTA, CONFERMA, RINUNCIA };
+Conferma decidi_conferma(bool sano, uint32_t ms_da_avvio, bool accensione_richiesta, bool flash_libera);
 
 #endif // PS250_POLITICHE_H

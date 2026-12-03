@@ -50,11 +50,12 @@ void led_tasto_fisso(uint16_t permille) {
 }
 
 ModoLed led_tasto_task(uint32_t ora_ms, bool accesa, bool ricerca_forzata, uint32_t ms_da_accensione,
-                       uint32_t ms_da_spegnimento, bool avviso, bool aggiornamento) {
+                       uint32_t ms_da_spegnimento, bool avviso, bool aggiornamento, bool installazione) {
     if (!pwm_attivo || ora_ms - t_ultimo_aggiornamento < T_LED_AGGIORNAMENTO_MS) return modo_attuale;
     t_ultimo_aggiornamento = ora_ms;
 
-    ModoLed m = scegli_modo(accesa, ricerca_forzata, ms_da_accensione, ms_da_spegnimento, avviso, aggiornamento);
+    ModoLed m = scegli_modo(accesa, ricerca_forzata, ms_da_accensione, ms_da_spegnimento, avviso, aggiornamento,
+                            installazione);
     // Protezioni contro il giro dei contatori a 32 bit (circa 25-50 giorni senza cambi):
     // - la dissolvenza parte solo passando da acceso a spento, mai a macchina gia' spenta;
     // - raggiunto "live", non si torna a "booting" finche' la macchina non si spegne.

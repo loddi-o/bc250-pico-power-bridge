@@ -73,6 +73,14 @@ void Alimentazione::accendi_ora(uint32_t ora_ms) {
 
 void Alimentazione::richiedi_accensione(Origine o, uint32_t ora_ms) {
     char buf[96];
+    if (bloccata_) {
+        snprintf(buf, sizeof buf, "accensione richiesta (%s): attendo la conferma del firmware nuovo",
+                 nome_origine(o));
+        az_.log(buf);
+        in_attesa_ = true;
+        origine_attesa_ = o;
+        return;
+    }
     if (!mai_acceso_ && ora_ms - t_rilascio_ < T_SPENTA_MIN_MS) {
         const uint32_t mancano = T_SPENTA_MIN_MS - (ora_ms - t_rilascio_);
         snprintf(buf, sizeof buf, "accensione richiesta (%s): attendo ancora %lu ms di spento",
@@ -105,7 +113,7 @@ void Alimentazione::aggiorna(bool sensore_alto, uint32_t ora_ms) {
     switch (stato_) {
         case StatoMacchina::SPENTA:
         case StatoMacchina::PAUSA:
-            if (in_attesa_ && ora_ms - t_rilascio_ >= T_SPENTA_MIN_MS) {
+            if (in_attesa_ && !bloccata_ && (mai_acceso_ || ora_ms - t_rilascio_ >= T_SPENTA_MIN_MS)) {
                 char buf[64];
                 snprintf(buf, sizeof buf, "ACCENSIONE (%s), tempo minimo di spento trascorso",
                          nome_origine(origine_attesa_));

@@ -20,9 +20,33 @@
 //   - blocco IMAGE_DEF (marcatori 0xffffded3 ... 0xab123579) nei primi 4 KB.
 bool immagine_rp2350_valida(const uint8_t *immagine, uint32_t dimensione);
 
+// Descrizione del firmware letta dai blocchi PICOBIN (logica pura).
+//   Il bootrom dell'RP2350 trova il primo blocco nei primi 4 KB e ne segue il giro (ogni blocco
+//   ha lo scostamento del successivo); vale l'ULTIMO IMAGE_DEF del giro, cioe' quello che
+//   "picotool seal" aggiunge in fondo all'immagine con versione e hash.
+struct InfoImmagine {
+    bool trovata = false;        // giro di blocchi valido con almeno un IMAGE_DEF
+    uint16_t tipo = 0;           // flag IMAGE_TYPE dell'ultimo IMAGE_DEF
+    bool tbyb = false;           // "try before you buy": va confermato dopo il primo avvio
+    bool hash = false;           // HASH_DEF + HASH_VALUE presenti (il bootrom verifica l'immagine)
+    bool versione = false;       // VERSION presente
+    uint16_t major = 0;
+    uint16_t minor = 0;
+    uint32_t offset_image_def = 0;  // dove inizia (marcatore) il blocco dell'ultimo IMAGE_DEF
+};
+InfoImmagine leggi_info_immagine(const uint8_t *immagine, uint32_t dimensione);
+
+// Immagine accettata per l'aggiornamento a slot A/B: eseguibile ARM sicuro per RP2350, con
+// hash, versione e flag TBYB, non piu' grande della partizione che la ricevera'.
+bool immagine_ab_valida(const InfoImmagine &info, uint32_t dimensione, uint32_t capienza);
+
 class Caricamento {
 public:
     Caricamento(uint32_t capacita, uint32_t minimo) : capacita_(capacita), minimo_(minimo) {}
+
+    // Dimensione massima di un'immagine (cambia con la partizione libera). Vale dal prossimo inizia().
+    void imposta_capacita(uint32_t capacita) { capacita_ = capacita; }
+    uint32_t capacita() const { return capacita_; }
 
     // Restituiscono ERR_NESSUNO oppure il motivo del rifiuto (lo stato non cambia).
     uint8_t inizia(uint32_t dimensione, const uint8_t sha256[32]);

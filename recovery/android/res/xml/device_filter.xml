@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- RP2350 in BOOTSEL: 2e8a:000f -->
+    <usb-device vendor-id="11914" product-id="15" />
+</resources>

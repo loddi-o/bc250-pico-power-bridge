@@ -19,8 +19,14 @@ void pb_init_precoce();
 void pb_init();
 
 // A ogni giro del ciclo principale (core 0). Non blocca mai.
-//   aggiornamento: firmware nuovo in caricamento o in installazione (anello a lampeggio lento)
-void pb_task(bool aggiornamento);
+//   aggiornamento:  firmware nuovo in caricamento o in verifica (anello a lampeggio lento)
+//   installazione:  attesa d'installazione, installazione o firmware in prova (3 lampi e pausa)
+void pb_task(bool aggiornamento, bool installazione);
+
+// Firmware nuovo in prova (non ancora confermato): le accensioni della BC250 restano in attesa,
+// perche' se il firmware non andasse bene il ritorno a quello di prima riavvia il Pico e
+// toglierebbe la corrente alla BC250. Sbloccate, partono le accensioni rimaste in attesa.
+void pb_blocca_accensione(bool bloccata);
 
 // Chiamate da bt.cpp. nuovo = abbinamento appena riuscito (non una riconnessione con PS).
 void pb_controller_connesso(uint8_t slot, const uint8_t mac[6], bool nuovo);
@@ -34,6 +40,7 @@ uint16_t pb_sensore_mv();
 ModoLed pb_modo_led();
 bool pb_avviso_combinazione();
 bool pb_accensione_in_attesa();
+bool pb_macchina_accesa();
 uint32_t pb_ms_da_accensione();
 uint32_t pb_ms_da_spegnimento();
 

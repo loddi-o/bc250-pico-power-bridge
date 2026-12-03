@@ -58,6 +58,10 @@ public:
     bool spegnimento_forzato(uint32_t ora_ms);  // come il tasto tenuto 4 s
     bool riavvio_forzato(uint32_t ora_ms);      // spento 5 s, poi riacceso; controller connesso
 
+    // Firmware in prova: le accensioni restano in attesa finche' non viene sbloccata.
+    void blocca_accensione(bool bloccata) { bloccata_ = bloccata; }
+    bool accensione_bloccata() const { return bloccata_; }
+
     StatoMacchina stato() const { return stato_; }
     bool accensione_in_attesa() const { return in_attesa_; }
 
@@ -82,7 +86,8 @@ private:
     uint32_t t_accensione_ = 0;   // ultima volta che GP8 e' andato alto
     uint32_t t_spegnimento_ = 0;  // ultima volta che la macchina e' stata spenta (GP8 basso)
     bool mai_acceso_ = true;      // dall'avvio GP8 non e' mai stato alto: nessun tempo minimo
-    bool in_attesa_ = false;      // accensione richiesta, aspetta T_SPENTA_MIN_MS
+    bool in_attesa_ = false;      // accensione richiesta, aspetta T_SPENTA_MIN_MS (o lo sblocco)
+    bool bloccata_ = false;       // firmware in prova: niente accensioni
     Origine origine_attesa_ = Origine::TASTO;
 };
 

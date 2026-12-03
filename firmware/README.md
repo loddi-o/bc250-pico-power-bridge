@@ -1,3 +1,19 @@
+> **This folder is PS250**, the firmware of the [BC-250 Pico Power Bridge](../README.md):
+> DS5-Linux-Bridge v2.3.0-beta.1 (see [`BASE_DLB.txt`](BASE_DLB.txt)) plus the PS250 code in
+> `src/ps250/`. All changes to the upstream files are in
+> [`ps250-su-dlb-v2.3.0-beta.1.patch`](ps250-su-dlb-v2.3.0-beta.1.patch).
+>
+> - Build (Linux, everything in user space): `strumenti/prepara_ambiente.sh` once, then
+>   `strumenti/compila.sh`. It runs the logic tests, builds PS250 and clean DS5-Linux-Bridge,
+>   checks with `strumenti/confronta_codice.py` that the latency-critical functions are identical,
+>   and writes the release files.
+> - Updates, flash map, recovery: [`docs/AGGIORNAMENTO.md`](docs/AGGIORNAMENTO.md).
+> - USB protocol used by the Decky plugin: [`docs/PROTOCOLLO_USB.md`](docs/PROTOCOLLO_USB.md).
+> - Licence: GPLv3, like DS5-Linux-Bridge ([`LICENSE`](LICENSE)).
+>
+> The PS250 firmware has no WiFi configuration page and no OTA: everything goes through the
+> plugin. The rest of this page is the upstream README.
+
 # DS5-Linux-Bridge
 
 A Linux-focused firmware for the Raspberry Pi Pico 2 W that turns it into a

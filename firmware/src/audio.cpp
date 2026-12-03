@@ -77,10 +77,25 @@ bool audio_mic_attivo() {
     return mic_active;
 }
 
-void audio_set_mic_active(bool active) {
+// PS250: il microfono segue l'host (mic_richiesto), tranne in modalita' solo audio (mic_bloccato).
+static bool mic_richiesto = false;
+static bool mic_bloccato = false;
+
+static void applica_mic() {
+    const bool active = mic_richiesto && !mic_bloccato;
     if (mic_active == active) return;
     mic_active = active;
     send_mic_transport_status();
+}
+
+void audio_set_mic_active(bool active) {
+    mic_richiesto = active;
+    applica_mic();
+}
+
+void audio_blocca_mic(bool bloccato) {
+    mic_bloccato = bloccato;
+    applica_mic();
 }
 
 void audio_loop() {

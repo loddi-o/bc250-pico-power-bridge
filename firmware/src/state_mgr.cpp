@@ -50,6 +50,16 @@ static bool uac_mic_muted = false;
 static bool hid_mic_muted = false;
 static uint8_t state[BT_MAX_SLOTS][63]{};
 
+// PS250: la riga che state_get() manda al pad di ogni slot. E' state[slot], tranne per lo slot in
+// modalita' solo audio (state_sostituisci_riga). Inizializzata a tempo di compilazione.
+struct RigheAlPad {
+    const uint8_t *riga[BT_MAX_SLOTS];
+    constexpr RigheAlPad() : riga{} {
+        for (int i = 0; i < BT_MAX_SLOTS; i++) riga[i] = state[i];
+    }
+};
+static constinit RigheAlPad righe_al_pad;
+
 static void apply_effective_mute() {
     const bool effective =
         uac_mic_muted ||
@@ -122,6 +132,12 @@ void state_init() {
     state_reset_mute();
 }
 
+// PS250: lo stato dell'host di uno slot, senza la sostituzione della modalita' solo audio.
+void state_get_host(uint8_t slot, uint8_t *data) {
+    if (slot >= BT_MAX_SLOTS) return;
+    memcpy(data, state[slot], sizeof(state[0]));
+}
+
 void state_get(uint8_t slot, uint8_t *data, const uint8_t size) {
     if (slot >= BT_MAX_SLOTS) return;
     if (size > sizeof(state[0])) {
@@ -131,7 +147,13 @@ void state_get(uint8_t slot, uint8_t *data, const uint8_t size) {
                size, static_cast<unsigned>(sizeof(state[0])));
         return;
     }
-    memcpy(data, state[slot], size);
+    // PS250: la riga dalla tabella (e' state[slot], o quella della modalita' solo audio).
+    memcpy(data, righe_al_pad.riga[slot], size);
+}
+
+void state_sostituisci_riga(uint8_t slot, const uint8_t *riga) {
+    if (slot >= BT_MAX_SLOTS) return;
+    righe_al_pad.riga[slot] = riga ? riga : state[slot];
 }
 
 void state_update(uint8_t slot, const uint8_t *data, const uint8_t size) {

@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>PS250 · Ripristino del Pico</title>
+<style>
+:root {
+  --bg-top: #2a475e;
+  --bg-mid: #1b2838;
+  --bg-low: #171d25;
+  --panel: rgba(30, 47, 66, 0.72);
+  --panel-edge: rgba(102, 192, 244, 0.12);
+  --text: #dcdedf;
+  --text-dim: #8f98a0;
+  --text-faint: #67707b;
+  --accent: #66c0f4;
+  --accent-strong: #1a9fff;
+  --go: linear-gradient(90deg, #06bfff 0%, #2d73ff 100%);
+  --ok: #59bf40;
+  --warn: #ffc82c;
+  --bad: #ff5a5a;
+  --radius: 6px;
+  --font: "Motiva Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  background:
+    radial-gradient(1100px 520px at 50% -140px, rgba(64, 128, 178, 0.55) 0%, rgba(42, 71, 94, 0) 70%),
+    linear-gradient(180deg, var(--bg-mid) 0%, var(--bg-low) 70%, #12161c 100%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+svg.icon { width: 24px; height: 24px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* top bar */
+.topbar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; align-items: center; gap: 14px;
+  height: 56px; padding: 0 24px;
+  background: rgba(17, 22, 29, 0.86);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.brand { display: flex; align-items: center; gap: 12px; color: #fff; }
+.brand svg.icon { width: 30px; height: 30px; }
+.brand b { font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 700; }
+.brand span { color: var(--text-dim); font-size: 13px; letter-spacing: 0.02em; }
+.topbar .grow { flex: 1; }
+.lang { display: flex; gap: 2px; padding: 3px; border-radius: 4px; background: rgba(0, 0, 0, 0.3); }
+.lang button {
+  font: 600 12px var(--font); letter-spacing: 0.06em; color: var(--text-dim);
+  background: none; border: 0; padding: 5px 10px; border-radius: 3px; cursor: pointer;
+}
+.lang button[aria-pressed="true"] { color: #fff; background: rgba(103, 193, 245, 0.22); }
+
+main { max-width: 980px; margin: 0 auto; padding: 40px 24px 64px; }
+.hero h1 { margin: 0 0 6px; font-size: 30px; font-weight: 700; color: #fff; letter-spacing: 0.01em; }
+.hero p { margin: 0; color: var(--text-dim); max-width: 680px; }
+.demo-banner {
+  display: none; margin-top: 16px; padding: 10px 14px; border-radius: var(--radius);
+  background: rgba(255, 200, 44, 0.12); color: var(--warn); font-size: 14px;
+}
+body.demo .demo-banner { display: flex; gap: 10px; align-items: center; }
+.unsupported {
+  display: none; margin-top: 16px; padding: 14px 16px; border-radius: var(--radius);
+  background: rgba(255, 90, 90, 0.12); color: #ffb3b3;
+}
+body.no-usb .unsupported { display: flex; gap: 12px; align-items: flex-start; }
+
+/* steps */
+.steps { display: grid; gap: 14px; margin-top: 28px; }
+.card {
+  position: relative;
+  display: grid; grid-template-columns: 44px 1fr; gap: 4px 18px;
+  padding: 22px 24px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  transition: border-color 0.2s;
+}
+.card.locked { opacity: 0.5; }
+.card.active { border-color: rgba(102, 192, 244, 0.38); }
+.num {
+  grid-row: span 3;
+  width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-weight: 700; font-size: 17px; color: var(--text-dim);
+  border: 2px solid rgba(143, 152, 160, 0.35);
+}
+.card.active .num { color: #fff; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(26, 159, 255, 0.14); }
+.card.done .num { color: #fff; border-color: transparent; background: var(--go); }
+.card.done .num .digit { display: none; }
+.card:not(.done) .num svg { display: none; }
+.num svg.icon { width: 20px; height: 20px; stroke-width: 2.4; }
+.card h2 { margin: 6px 0 0; font-size: 18px; font-weight: 600; color: #fff; }
+.card .sub { margin: 0; color: var(--text-dim); font-size: 14px; }
+.card .body { margin-top: 14px; }
+
+/* drop zone */
+.drop {
+  display: flex; align-items: center; gap: 18px;
+  padding: 20px 22px; border-radius: var(--radius);
+  border: 1.5px dashed rgba(102, 192, 244, 0.35);
+  background: rgba(0, 0, 0, 0.16);
+  cursor: pointer; transition: background 0.15s, border-color 0.15s;
+}
+.drop:hover, .drop.over { background: rgba(102, 192, 244, 0.08); border-color: var(--accent); }
+.drop svg.icon { width: 40px; height: 40px; color: #fff; stroke-width: 1.5; }
+.drop strong { display: block; color: #fff; font-weight: 600; }
+.drop small { color: var(--text-dim); font-size: 13px; }
+.drop input { display: none; }
+
+.facts { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.fact { padding: 10px 14px; border-radius: 4px; background: rgba(0, 0, 0, 0.2); min-width: 0; }
+.fact .k { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+.fact .v { margin-top: 2px; color: #fff; font-weight: 500; overflow-wrap: anywhere; }
+.fact.wide { grid-column: 1 / -1; }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 42px; padding: 0 24px;
+  font: 500 15px var(--font); letter-spacing: 0.01em;
+  border: 0; border-radius: 3px; cursor: pointer; color: #fff;
+  background: var(--go);
+  box-shadow: 0 2px 10px rgba(26, 159, 255, 0.25);
+  transition: filter 0.15s, transform 0.05s;
+}
+.btn:hover { filter: brightness(1.12); }
+.btn:active { transform: translateY(1px); }
+.btn svg.icon { width: 20px; height: 20px; }
+.btn.secondary { background: rgba(103, 193, 245, 0.16); color: var(--accent); box-shadow: none; }
+.btn.secondary:hover { background: rgba(103, 193, 245, 0.28); color: #fff; filter: none; }
+.btn[disabled] { background: #3d4450; color: var(--text-faint); box-shadow: none; cursor: default; filter: none; transform: none; }
+.btn.big { min-height: 50px; padding: 0 34px; font-size: 16px; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px rgba(26, 159, 255, 0.45); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 600;
+}
+.badge svg.icon { width: 16px; height: 16px; stroke-width: 2.2; }
+.badge.ok { background: rgba(89, 191, 64, 0.16); color: #8fdc6f; }
+.badge.warn { background: rgba(255, 200, 44, 0.14); color: var(--warn); }
+.badge.bad { background: rgba(255, 90, 90, 0.14); color: #ff8a8a; }
+.badge.info { background: rgba(103, 193, 245, 0.14); color: var(--accent); }
+
+.msg { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border-radius: 4px; font-size: 14px; }
+.msg svg.icon { width: 20px; height: 20px; margin-top: 1px; }
+.msg.bad { background: rgba(255, 90, 90, 0.12); color: #ffc2c2; }
+.msg.warn { background: rgba(255, 200, 44, 0.1); color: #ffe3a0; }
+.msg.ok { background: rgba(89, 191, 64, 0.12); color: #c8f0b8; }
+.msg.info { background: rgba(103, 193, 245, 0.1); color: #cfe9fb; }
+.msg[hidden] { display: none; }
+
+.progress { margin-top: 18px; }
+.progress .bar { height: 6px; border-radius: 3px; background: rgba(0, 0, 0, 0.38); overflow: hidden; }
+.progress .fill { height: 100%; width: 0%; background: var(--go); border-radius: 3px; transition: width 0.25s ease; }
+.progress .lbl { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: var(--text-dim); }
+.progress .lbl b { color: #fff; font-weight: 500; }
+
+.done-screen { display: flex; align-items: center; gap: 18px; margin-top: 16px; }
+.done-screen .ring {
+  width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(89, 191, 64, 0.16); color: #8fdc6f;
+}
+.done-screen .ring svg.icon { width: 30px; height: 30px; stroke-width: 2.4; }
+.done-screen strong { display: block; color: #fff; font-size: 17px; }
+
+details.log { margin-top: 16px; }
+details.log summary { cursor: pointer; color: var(--text-dim); font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; }
+details.log pre {
+  margin: 10px 0 0; max-height: 220px; overflow: auto; padding: 12px;
+  background: rgba(0, 0, 0, 0.35); border-radius: 4px;
+  font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #b8c3cc; white-space: pre-wrap;
+}
+
+/* help */
+.help { margin-top: 36px; }
+.help h3 { margin: 0 0 12px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+.tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.tip > div { min-width: 0; }
+.tip { display: flex; gap: 14px; padding: 16px; border-radius: var(--radius); background: rgba(0, 0, 0, 0.18); border: 1px solid rgba(255, 255, 255, 0.04); }
+.tip svg.icon { color: #fff; width: 26px; height: 26px; stroke-width: 1.6; }
+.tip strong { display: block; color: #fff; font-weight: 600; margin-bottom: 2px; }
+.tip p { margin: 0; color: var(--text-dim); font-size: 14px; }
+.tip code, .msg code { font: 12px ui-monospace, Consolas, monospace; color: #cfe9fb; }
+.tip pre { margin: 8px 0 0; padding: 10px; border-radius: 4px; background: rgba(0, 0, 0, 0.35); overflow-x: auto; font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: #b8c3cc; }
+footer { margin-top: 36px; color: var(--text-faint); font-size: 12px; }
+footer a { color: var(--text-dim); }
+
+@media (max-width: 640px) {
+  .topbar { padding: 0 14px; }
+  .brand span { display: none; }
+  main { padding: 24px 14px 48px; }
+  .hero h1 { font-size: 24px; }
+  .card { grid-template-columns: 1fr; padding: 18px; }
+  .num { grid-row: auto; }
+  .facts { grid-template-columns: 1fr; }
+  .drop { flex-direction: column; text-align: center; }
+  .btn, .btn.big { width: 100%; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M7.5 8h9a4.5 4.5 0 0 1 4.4 3.6l.9 4.6a2.6 2.6 0 0 1-4.5 2.2L15.6 16H8.4l-1.7 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-4.6A4.5 4.5 0 0 1 7.5 8Z"/><path d="M12.6 3.2 11 6h2l-1.6 2.8"/><path d="M7 11.2v2.6M5.7 12.5h2.6"/><circle cx="16.6" cy="11.6" r=".6"/><circle cx="18" cy="13.2" r=".6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17.5v-6M9.5 14 12 11.5l2.5 2.5"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M9 2.5h6v6H9z"/><path d="M7.5 8.5h9v5.5a4.5 4.5 0 0 1-9 0z"/><path d="M12 18.5v3"/><path d="M10.6 4.6v1.8M13.4 4.6v1.8"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 5.5 13.5H11l-1 8 7.5-11H12z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5"/><path d="M12 17.4v.1"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/><path d="M10 10h4v4h-4z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8 4.5 5.6v5.9c0 4.6 3.1 8.2 7.5 9.7 4.4-1.5 7.5-5.1 7.5-9.7V5.6z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.3h3"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m6.5 9 3 3-3 3M12 15h5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></symbol>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="icon"><use href="#i-logo"/></svg>
+    <b>PS250</b>
+    <span data-t="topbar.sub"></span>
+  </div>
+  <div class="grow"></div>
+  <div class="lang" role="group" aria-label="Language">
+    <button type="button" data-lang="it">IT</button>
+    <button type="button" data-lang="en">EN</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1 data-t="hero.title"></h1>
+    <p data-t="hero.text"></p>
+    <div class="demo-banner"><svg class="icon"><use href="#i-info"/></svg><span data-t="demo.banner"></span></div>
+    <div class="unsupported"><svg class="icon"><use href="#i-warn"/></svg><span data-t="nousb"></span></div>
+  </section>
+
+  <div class="steps">
+    <article class="card active" id="card-file">
+      <div class="num"><span class="digit">1</span><svg class="icon"><use href="#i-check"/></svg></div>
+      <h2 data-t="file.title"></h2>
+      <p class="sub" data-t="file.sub"></p>
+      <div class="body">
+        <label class="drop" id="drop">
+          <svg class="icon"><use href="#i-file"/></svg>
+          <span><strong data-t="file.pick"></strong><small data-t="file.hint"></small></span>
+          <input type="file" id="file-input" accept=".uf2">
+        </label>
+        <div class="row" id="bundled-row" hidden style="margin-top:12px">
+          <button type="button" class="btn secondary" id="bundled" data-t="file.bundled"></button>
+        </div>
+        <div class="row" id="demo-file-row" hidden style="margin-top:12px">
+          <button type="button" class="btn secondary" id="demo-file" data-t="demo.sample"></button>
+        </div>
+        <div class="facts" id="file-facts" hidden>
+          <div class="fact wide"><div class="k" data-t="file.name"></div><div class="v" id="f-name"></div></div>
+          <div class="fact"><div class="k" data-t="file.kind"></div><div class="v" id="f-kind"></div></div>
+          <div class="fact"><div class="k" data-t="file.size"></div><div class="v" id="f-size"></div></div>
+          <div class="fact"><div class="k" data-t="file.file"></div><div class="v" id="f-file"></div></div>
+        </div>
+        <div class="msg bad" id="file-msg" hidden><svg class="icon"><use href="#i-warn"/></svg><span></span></div>
+      </div>
+    </article>
+
+    <article class="card locked" id="card-device">
+      <div class="num"><span class="digit">2</span><svg class="icon"><use href="#i-check"/></svg></div>
+      <h2 data-t="dev.title"></h2>
+      <p class="sub" data-t="dev.sub"></p>
+      <div class="body">
+        <div class="row">
+          <button type="button" class="btn secondary" id="connect"><svg class="icon"><use href="#i-usb"/></svg><span data-t="dev.connect"></span></button>
+          <span id="dev-badge"></span>
+        </div>
+        <div class="msg" id="dev-msg" hidden><svg class="icon"><use href="#i-warn"/></svg><span></span></div>
+      </div>
+    </article>
+
+    <article class="card locked" id="card-update">
+      <div class="num"><span class="digit">3</span><svg class="icon"><use href="#i-check"/></svg></div>
+      <h2 data-t="up.title"></h2>
+      <p class="sub" data-t="up.sub"></p>
+      <div class="body">
+        <div class="row" id="up-actions">
+          <button type="button" class="btn big" id="update" disabled><svg class="icon"><use href="#i-bolt"/></svg><span data-t="up.go"></span></button>
+        </div>
+        <div class="progress" id="progress" hidden>
+          <div class="bar"><div class="fill" id="fill"></div></div>
+          <div class="lbl"><b id="phase"></b><span id="pct">0%</span></div>
+        </div>
+        <div class="msg" id="up-msg" hidden><svg class="icon"><use href="#i-info"/></svg><span></span></div>
+        <div class="done-screen" id="done" hidden>
+          <div class="ring"><svg class="icon"><use href="#i-check"/></svg></div>
+          <div><strong data-t="up.done"></strong><span id="done-text"></span></div>
+        </div>
+        <details class="log"><summary data-t="log"></summary><pre id="log"></pre></details>
+      </div>
+    </article>
+  </div>
+
+  <section class="help">
+    <h3 data-t="help.title"></h3>
+    <div class="tips">
+      <div class="tip"><svg class="icon"><use href="#i-chip"/></svg><div><strong data-t="help.boot.t"></strong><p data-t="help.boot.p"></p></div></div>
+      <div class="tip"><svg class="icon"><use href="#i-power"/></svg><div><strong data-t="help.off.t"></strong><p data-t="help.off.p"></p></div></div>
+      <div class="tip"><svg class="icon"><use href="#i-shield"/></svg><div><strong data-t="help.safe.t"></strong><p data-t="help.safe.p"></p></div></div>
+      <div class="tip" id="tip-linux"><svg class="icon"><use href="#i-terminal"/></svg><div><strong data-t="help.linux.t"></strong><p data-t="help.linux.p"></p><pre>sudo tee /etc/udev/rules.d/60-rp2350-boot.rules &lt;&lt;'EOF'
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f", TAG+="uaccess"
+EOF
+sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></div></div>
+      <div class="tip" id="tip-drive"><svg class="icon"><use href="#i-file"/></svg><div><strong data-t="help.drive.t"></strong><p data-t="help.drive.p"></p></div></div>
+    </div>
+  </section>
+  <footer><span data-t="footer"></span> · <a href="https://github.com/loddi-o/bc250-pico-power-bridge">github.com/loddi-o/bc250-pico-power-bridge</a></footer>
+</main>
+
+<script id="core">
+"use strict";
+// Logic only (no DOM): UF2 parsing and checks, PICOBOOT, the write sequence, the Android USB
+// bridge and a simulated Pico. Flash map and files: firmware/docs/AGGIORNAMENTO.md.
+const Core = (() => {
+  const FLASH_BASE = 0x10000000;
+  const SECTOR = 4096;
+  const PAGE = 256;
+  // From 0x3FC000 the firmware keeps its settings and the Bluetooth pairings: never touched.
+  const FLASH_LIMIT = FLASH_BASE + 0x3fc000;
+  const SLOT_A = 0x2000;
+  const UF2_MAGIC0 = 0x0a324655, UF2_MAGIC1 = 0x9e5d5157, UF2_END = 0x0ab16f30;
+  const UF2_NOT_MAIN_FLASH = 0x1, UF2_FAMILY = 0x2000, UF2_EXTENSIONS = 0x8000;
+  const UF2_IGNORE_BLOCK = 0x9957e304;
+  const FAMILY = { RP2040: 0xe48bff56, ABSOLUTE: 0xe48bff57, ARM_S: 0xe48bff59, RISCV: 0xe48bff5a, ARM_NS: 0xe48bff5b };
+  const BLOCK_START = 0xffffded3, BLOCK_END = 0xab123579;
+  const ITEM = { IMAGE_TYPE: 0x42, PARTITION_TABLE: 0x0a, HASH_DEF: 0x47, VERSION: 0x48, HASH_VALUE: 0x4b, LAST: 0xff };
+  const TBYB = 0x8000;
+  const BOOT_ID = { vendorId: 0x2e8a, productId: 0x000f };
+
+  const PB = {
+    MAGIC: 0x431fd10b, IF_RESET: 0x41, IF_STATUS: 0x42,
+    EXCLUSIVE: 0x01, ERASE: 0x03, READ: 0x84, WRITE: 0x05, EXIT_XIP: 0x06, REBOOT2: 0x0a,
+  };
+
+  class UpdateError extends Error {
+    constructor(code, detail) { super(detail ? `${code}: ${detail}` : code); this.code = code; this.detail = detail; }
+  }
+
+  const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const i32 = (b, o) => u32(b, o) | 0;
+  const hex = (n) => "0x" + (n >>> 0).toString(16).padStart(8, "0");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function withTimeout(promise, ms, code = "timeout") {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new UpdateError(code)), ms); }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  // ---- PICOBIN blocks (RP2350 bootrom) ---------------------------------------------------------
+  // The loop of blocks that starts in the first 4 KB from `start`: [{offset, items: {type: offset}}].
+  function blocks(b, start = 0) {
+    let first = -1;
+    for (let i = start; i + 4 <= Math.min(b.length, start + SECTOR); i += 4) if (u32(b, i) === BLOCK_START) { first = i; break; }
+    if (first < 0) return [];
+    const loop = [];
+    let at = first;
+    try {
+      for (let n = 0; n < 16; n += 1) {
+        if (at < 0 || at + 8 > b.length || u32(b, at) !== BLOCK_START) return [];
+        const items = {};
+        let p = at + 4;
+        while (b[p] !== ITEM.LAST) {
+          const size = b[p] & 0x80 ? u16(b, p + 1) : b[p + 1];
+          if (!size || p >= b.length) return [];
+          items[b[p]] = p;
+          p += 4 * size;
+        }
+        p += 4;
+        const link = i32(b, p);
+        if (u32(b, p + 4) !== BLOCK_END) return [];
+        loop.push({ offset: at, items });
+        at += link;
+        if (at === first) return loop;
+      }
+    } catch (_) { return []; }
+    return [];
+  }
+
+  function imageDef(b, start = 0) {
+    let found = null;
+    for (const blk of blocks(b, start)) {
+      const p = blk.items[ITEM.IMAGE_TYPE];
+      if (p === undefined) continue;
+      const flags = u16(b, p + 2);
+      if ((flags & 0xf) === 1) found = { flags, items: blk.items };
+    }
+    if (!found) return null;
+    let version = null;
+    const v = found.items[ITEM.VERSION];
+    if (v !== undefined) { const w = u32(b, v + 4); version = [w >>> 16, w & 0xffff]; }
+    return {
+      tbyb: Boolean(found.flags & TBYB),
+      hash: found.items[ITEM.HASH_DEF] !== undefined && found.items[ITEM.HASH_VALUE] !== undefined,
+      version,
+    };
+  }
+
+  const hasPartitionTable = (b, start = 0) => blocks(b, start).some((blk) => blk.items[ITEM.PARTITION_TABLE] !== undefined);
+
+  function asText(b) {
+    let s = "";
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return s;
+  }
+
+  // What the file is: "recovery" (partition table + slot A, from ps250-X.Y.Z-ripristino.uf2),
+  // "flat" (one image at the start of flash, e.g. 0.4.x), "update" (TBYB image: only for the
+  // plugin, never at the start of flash) or "unknown". Plus the PS250 name and build date.
+  function identify(flat) {
+    let kind = "unknown", def = null;
+    if (hasPartitionTable(flat, 0)) {
+      def = flat.length > SLOT_A ? imageDef(flat, SLOT_A) : null;
+      if (def && !def.tbyb) kind = "recovery";
+    } else {
+      def = imageDef(flat, 0);
+      if (def) kind = def.tbyb ? "update" : "flat";
+    }
+    const text = asText(flat);
+    const named = /PS250 (\d+\.\d+\.\d+) \((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)/.exec(text);
+    const legacy = /ps250-[A-Za-z0-9.\-_]+/.exec(text);
+    let version = named ? named[1] : null;
+    if (!version && def && def.version && (def.version[0] || def.version[1])) {
+      version = `${Math.floor(def.version[0] / 100)}.${def.version[0] % 100}.${def.version[1]}`;
+    }
+    return {
+      kind,
+      ps250: Boolean(named || legacy),
+      name: named ? `PS250 ${named[1]}` : legacy ? legacy[0] : null,
+      version,
+      built: named ? named[2] : null,
+    };
+  }
+
+  // ---- UF2 ---------------------------------------------------------------------------------------
+  function ignoredByExtension(b, o, size) {
+    let p = o + 32 + size;
+    p = (p + 3) & ~3;
+    while (p + 4 <= o + 508) {
+      const word = u32(b, p);
+      if (word === 0) return false;
+      if (word === UF2_IGNORE_BLOCK) return true;
+      const len = word & 0xff;
+      if (len < 4) return false;
+      p += (len + 3) & ~3;
+    }
+    return false;
+  }
+
+  function parseUf2(buffer) {
+    const b = new Uint8Array(buffer);
+    if (b.length === 0 || b.length % 512 !== 0) throw new UpdateError("uf2-format");
+    const sectors = new Map();
+    let pages = 0;
+    for (let o = 0; o < b.length; o += 512) {
+      if (u32(b, o) !== UF2_MAGIC0 || u32(b, o + 4) !== UF2_MAGIC1 || u32(b, o + 508) !== UF2_END) {
+        throw new UpdateError("uf2-format");
+      }
+      const flags = u32(b, o + 8), addr = u32(b, o + 12), size = u32(b, o + 16);
+      const family = flags & UF2_FAMILY ? u32(b, o + 28) : null;
+      if (flags & UF2_NOT_MAIN_FLASH) continue;
+      if (size > 476) throw new UpdateError("uf2-format");
+      if (flags & UF2_EXTENSIONS && ignoredByExtension(b, o, size)) continue;
+      if (family === FAMILY.ABSOLUTE && addr === 0x10ffff00) continue; // RP2350-E10 workaround block
+      if (family === FAMILY.RP2040) throw new UpdateError("uf2-rp2040");
+      if (![FAMILY.ARM_S, FAMILY.ARM_NS, FAMILY.RISCV, FAMILY.ABSOLUTE].includes(family)) {
+        throw new UpdateError("uf2-family", family === null ? "none" : hex(family));
+      }
+      if (size !== PAGE || addr % PAGE !== 0) throw new UpdateError("uf2-layout", hex(addr));
+      if (addr < FLASH_BASE || addr + PAGE > FLASH_LIMIT) throw new UpdateError("uf2-range", hex(addr));
+      const base = addr - ((addr - FLASH_BASE) % SECTOR);
+      let sector = sectors.get(base);
+      if (!sector) { sector = new Uint8Array(SECTOR).fill(0xff); sectors.set(base, sector); }
+      sector.set(b.subarray(o + 32, o + 32 + PAGE), addr - base);
+      pages += 1;
+    }
+    if (pages === 0) throw new UpdateError("uf2-empty");
+    if (!sectors.get(FLASH_BASE)) throw new UpdateError("uf2-start");
+    const order = [...sectors.keys()].sort((a, b2) => a - b2);
+    const end = order[order.length - 1] + SECTOR;
+    const flat = new Uint8Array(end - FLASH_BASE).fill(0xff);
+    for (const [addr, data] of sectors) flat.set(data, addr - FLASH_BASE);
+    const ident = identify(flat);
+    if (ident.kind === "update") throw new UpdateError("uf2-update");
+    if (ident.kind === "unknown") throw new UpdateError("uf2-image");
+    if (!ident.ps250) throw new UpdateError("not-ps250");
+    return { sectors, order, pages, bytes: pages * PAGE, end, ident };
+  }
+
+  // ---- devices -------------------------------------------------------------------------------------
+  const isBoot = (d) => d && d.vendorId === BOOT_ID.vendorId && d.productId === BOOT_ID.productId;
+
+  async function openDevice(dev) {
+    if (!dev.opened) await dev.open();
+    if (!dev.configuration) await dev.selectConfiguration(1);
+  }
+  async function closeQuietly(dev) { try { if (dev && dev.opened) await dev.close(); } catch (_) { /* gone */ } }
+
+  function findInterface(dev, cls, sub, proto) {
+    for (const itf of dev.configuration.interfaces) {
+      for (const alt of itf.alternates) {
+        if (alt.interfaceClass === cls && alt.interfaceSubclass === sub && (proto === undefined || alt.interfaceProtocol === proto)) {
+          return { number: itf.interfaceNumber, alt };
+        }
+      }
+    }
+    return null;
+  }
+
+  // ---- PICOBOOT (RP2350 ROM bootloader), same framing as picotool ------------------------------
+  class Picoboot {
+    constructor(dev, log) { this.dev = dev; this.log = log || (() => {}); this.token = 1; }
+
+    async open() {
+      await openDevice(this.dev);
+      const itf = findInterface(this.dev, 0xff, 0x00, 0x00);
+      if (!itf) throw new UpdateError("picoboot-missing");
+      this.itf = itf.number;
+      for (const ep of itf.alt.endpoints) {
+        if (ep.type !== "bulk") continue;
+        if (ep.direction === "in") this.epIn = ep.endpointNumber; else this.epOut = ep.endpointNumber;
+      }
+      if (!this.epIn || !this.epOut) throw new UpdateError("picoboot-missing");
+      await this.dev.claimInterface(this.itf);
+      await this.reset();
+    }
+
+    async reset() {
+      for (const [dir, ep] of [["in", this.epIn], ["out", this.epOut]]) {
+        try { await this.dev.clearHalt(dir, ep); } catch (_) { /* not halted */ }
+      }
+      const r = await withTimeout(this.dev.controlTransferOut(
+        { requestType: "vendor", recipient: "interface", request: PB.IF_RESET, value: 0, index: this.itf }), 2000);
+      if (r.status !== "ok") throw new UpdateError("picoboot-reset");
+    }
+
+    async status() {
+      try {
+        const r = await withTimeout(this.dev.controlTransferIn(
+          { requestType: "vendor", recipient: "interface", request: PB.IF_STATUS, value: 0, index: this.itf }, 16), 2000);
+        if (r.status === "ok" && r.data && r.data.byteLength >= 8) return r.data.getUint32(4, true);
+      } catch (_) { /* ignore */ }
+      return -1;
+    }
+
+    async cmd(id, args, transferLength = 0, out = null, timeout = 10000) {
+      const c = new Uint8Array(32);
+      const v = new DataView(c.buffer);
+      v.setUint32(0, PB.MAGIC, true);
+      v.setUint32(4, this.token++, true);
+      c[8] = id;
+      c[9] = args.length;
+      v.setUint32(12, transferLength, true);
+      c.set(args, 16);
+      const fail = async (what) => {
+        const code = await this.status();
+        throw new UpdateError("picoboot", `${what} cmd 0x${id.toString(16)} status ${code}`);
+      };
+      let r = await withTimeout(this.dev.transferOut(this.epOut, c), 3000);
+      if (r.status !== "ok") await fail("command");
+      let data = null;
+      if (transferLength) {
+        if (id & 0x80) {
+          r = await withTimeout(this.dev.transferIn(this.epIn, transferLength), timeout);
+          if (r.status !== "ok" || r.data.byteLength !== transferLength) await fail("read");
+          data = new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength));
+        } else {
+          r = await withTimeout(this.dev.transferOut(this.epOut, out), timeout);
+          if (r.status !== "ok" || r.bytesWritten !== transferLength) await fail("write");
+        }
+      }
+      // Acknowledge in the opposite direction.
+      if (id & 0x80) r = await withTimeout(this.dev.transferOut(this.epOut, new Uint8Array(1)), timeout);
+      else r = await withTimeout(this.dev.transferIn(this.epIn, 1), timeout);
+      if (r.status !== "ok") await fail("ack");
+      return data;
+    }
+
+    range(addr, size) { const a = new Uint8Array(8); const v = new DataView(a.buffer); v.setUint32(0, addr, true); v.setUint32(4, size, true); return a; }
+    exclusive(level) { return this.cmd(PB.EXCLUSIVE, new Uint8Array([level])); }
+    exitXip() { return this.cmd(PB.EXIT_XIP, new Uint8Array(0)); }
+    erase(addr, size) { return this.cmd(PB.ERASE, this.range(addr, size), 0, null, 30000); }
+    write(addr, data) { return this.cmd(PB.WRITE, this.range(addr, data.length), data.length, data); }
+    read(addr, size) { return this.cmd(PB.READ, this.range(addr, size), size); }
+    reboot(delayMs) {
+      const a = new Uint8Array(16); const v = new DataView(a.buffer);
+      v.setUint32(0, 0x0, true);    // REBOOT2_FLAG_REBOOT_TYPE_NORMAL
+      v.setUint32(4, delayMs, true);
+      return this.cmd(PB.REBOOT2, a);
+    }
+  }
+
+  const equal = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false; return true; };
+  const blank = (a) => { for (let i = 0; i < a.length; i += 1) if (a[i] !== 0xff) return false; return true; };
+
+  // Sector 0 (partition table or image header) is erased first and written last: until the very
+  // end the flash has nothing bootable at its start, so an interrupted write always comes back as
+  // "RP2350 Boot" and is simply repeated. Settings and pairings (from 0x3FC000) are never touched.
+  async function flashImage(dev, image, onProgress, log) {
+    const pb = new Picoboot(dev, log);
+    await pb.open();
+    await pb.exclusive(1);
+    try { await pb.exitXip(); } catch (error) { log(`EXIT_XIP: ${error.message}`); await pb.reset(); }
+
+    const rest = image.order.filter((a) => a !== FLASH_BASE);
+    const total = rest.length * 3 + 4;
+    let done = 0;
+    const step = (phase, n = 1) => { done += n; onProgress(phase, Math.min(1, done / total)); };
+
+    log("erase sector 0");
+    await pb.erase(FLASH_BASE, SECTOR);
+    step("erase");
+
+    // Erase runs of contiguous sectors, at most 64 KB per command.
+    for (let i = 0; i < rest.length;) {
+      let j = i + 1;
+      while (j < rest.length && rest[j] === rest[j - 1] + SECTOR && j - i < 16) j += 1;
+      await pb.erase(rest[i], (j - i) * SECTOR);
+      step("erase", j - i);
+      i = j;
+    }
+    log(`erased ${rest.length + 1} sectors`);
+    let written = 0;
+    for (const addr of rest) {
+      const data = image.sectors.get(addr);
+      if (!blank(data)) { await pb.write(addr, data); written += 1; } // erased flash is already 0xFF
+      step("write");
+    }
+    log(`wrote ${written} sectors`);
+    for (const addr of rest) {
+      const back = await pb.read(addr, SECTOR);
+      if (!equal(back, image.sectors.get(addr))) throw new UpdateError("verify", hex(addr));
+      step("verify");
+    }
+    log("verified, writing sector 0");
+    await pb.write(FLASH_BASE, image.sectors.get(FLASH_BASE));
+    step("final");
+    const head = await pb.read(FLASH_BASE, SECTOR);
+    if (!equal(head, image.sectors.get(FLASH_BASE))) throw new UpdateError("verify", hex(FLASH_BASE));
+    step("final");
+    log("rebooting");
+    try { await pb.reboot(500); } catch (error) { log(`reboot: ${error.message}`); }
+    step("reboot", 2);
+    await closeQuietly(dev);
+  }
+
+  async function waitForDevice(usb, match, ms) {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const list = await usb.getDevices();
+      const found = list.find(match);
+      if (found) return found;
+      await sleep(300);
+    }
+    return null;
+  }
+
+  // ---- Android: the same API as navigator.usb, on top of the app's AndroidUsb bridge --------------
+  // The bridge (recovery/android, UsbBridge.java) has synchronous methods that take and return
+  // strings: JSON for structures, base64 for data.
+  function androidUsb(bridge, win) {
+    const b64 = {
+      enc(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return win.btoa(s); },
+      dec(str) { const s = win.atob(str || ""); const u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i += 1) u8[i] = s.charCodeAt(i); return u8; },
+    };
+    const call = (name, ...args) => JSON.parse(bridge[name](...args));
+    const listeners = { connect: [], disconnect: [] };
+    const devices = new Map();
+    const requestType = (setup, input) =>
+      (input ? 0x80 : 0) | ({ standard: 0, class: 0x20, vendor: 0x40 }[setup.requestType] ?? 0x40) |
+      ({ device: 0, interface: 1, endpoint: 2, other: 3 }[setup.recipient] ?? 0);
+    const viewOf = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+
+    function device(info) {
+      let d = devices.get(info.id);
+      if (d) return d;
+      d = {
+        id: info.id, vendorId: info.vendorId, productId: info.productId, productName: info.productName,
+        opened: false, configuration: null, configurations: [{ interfaces: info.interfaces }],
+        async open() { const r = call("open", info.id); if (!r.ok) throw new Error(`NetworkError: ${r.error}`); this.opened = true; },
+        async close() { call("close", info.id); this.opened = false; },
+        async selectConfiguration() { this.configuration = this.configurations[0]; },
+        async claimInterface(n) { const r = call("claim", info.id, n); if (!r.ok) throw new Error(`NetworkError: ${r.error}`); },
+        async clearHalt(dir, ep) { call("clearHalt", info.id, dir === "in" ? ep | 0x80 : ep); },
+        async controlTransferIn(setup, length) {
+          const r = call("control", info.id, requestType(setup, true), setup.request, setup.value, setup.index, "", length, 2000);
+          return r.status === "ok" ? { status: "ok", data: viewOf(b64.dec(r.data)) } : { status: r.status };
+        },
+        async controlTransferOut(setup, data) {
+          const out = data ? new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength) : new Uint8Array(0);
+          const r = call("control", info.id, requestType(setup, false), setup.request, setup.value, setup.index, b64.enc(out), 0, 2000);
+          return { status: r.status, bytesWritten: r.length || 0 };
+        },
+        async transferIn(ep, length) {
+          const r = call("bulkIn", info.id, ep | 0x80, length, 30000);
+          return r.status === "ok" ? { status: "ok", data: viewOf(b64.dec(r.data)) } : { status: r.status };
+        },
+        async transferOut(ep, data) {
+          await new Promise((r) => win.setTimeout(r, 0)); // the bridge blocks: let the page repaint
+          const r = call("bulkOut", info.id, ep, b64.enc(data), 10000);
+          return { status: r.status, bytesWritten: r.length || 0 };
+        },
+      };
+      devices.set(info.id, d);
+      return d;
+    }
+    const matches = (info, filters) => filters.some((f) => f.vendorId === info.vendorId && (f.productId === undefined || f.productId === info.productId));
+
+    // The app calls this when a USB device is plugged in or out.
+    win.__ps250UsbEvent = (type, id) => {
+      const info = call("list").find((x) => x.id === id);
+      const d = type === "connect" ? (info ? device(info) : null) : devices.get(id);
+      if (type === "disconnect") devices.delete(id);
+      if (d) for (const fn of listeners[type] || []) fn({ device: d });
+    };
+
+    return {
+      async getDevices() { return call("list").filter((x) => x.permitted).map(device); },
+      async requestDevice({ filters }) {
+        const info = call("list").find((x) => matches(x, filters));
+        if (!info) { const e = new Error("No device selected."); e.name = "NotFoundError"; throw e; }
+        if (!info.permitted) {
+          call("requestPermission", info.id);
+          const deadline = Date.now() + 60000;
+          while (!call("list").some((x) => x.id === info.id && x.permitted)) {
+            if (Date.now() > deadline) { const e = new Error("Permission denied."); e.name = "NotFoundError"; throw e; }
+            await sleep(300);
+          }
+        }
+        return device(info);
+      },
+      addEventListener(type, fn) { (listeners[type] || []).push(fn); },
+      removeEventListener(type, fn) { const l = listeners[type] || []; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    };
+  }
+
+  return {
+    FLASH_BASE, SECTOR, PAGE, FLASH_LIMIT, SLOT_A, FAMILY, BOOT_ID, PB, BLOCK_START, BLOCK_END, ITEM, TBYB,
+    UpdateError, parseUf2, identify, blocks, imageDef, isBoot, openDevice, closeQuietly, findInterface,
+    Picoboot, flashImage, waitForDevice, withTimeout, sleep, hex, u32, androidUsb,
+  };
+})();
+
+// ---- simulated Pico in BOOTSEL (demo mode and tests) ----------------------------------------------
+const Sim = (() => {
+  const { FLASH_BASE, SECTOR, PAGE, FAMILY, PB, BLOCK_START, BLOCK_END, ITEM, TBYB } = Core;
+
+  function picobinBlock(items) {
+    const words = items.reduce((n, it) => n + it.length / 4, 0);
+    const b = new Uint8Array(4 + words * 4 + 4 + 8);
+    const v = new DataView(b.buffer);
+    v.setUint32(0, BLOCK_START, true);
+    let p = 4;
+    for (const it of items) { b.set(it, p); p += it.length; }
+    b[p] = ITEM.LAST; v.setUint16(p + 1, words, true); p += 4;
+    v.setInt32(p, 0, true); v.setUint32(p + 4, BLOCK_END, true);
+    return b;
+  }
+  function imageDefBlock(tbyb, major = 5, minor = 0) {
+    const t = new Uint8Array(4); t[0] = ITEM.IMAGE_TYPE; t[1] = 1;
+    new DataView(t.buffer).setUint16(2, 1 | (2 << 4) | (1 << 12) | (tbyb ? TBYB : 0), true);
+    const ver = new Uint8Array(8); ver[0] = ITEM.VERSION; ver[1] = 2; new DataView(ver.buffer).setUint32(4, (major << 16) | minor, true);
+    const hd = new Uint8Array(8); hd[0] = ITEM.HASH_DEF; hd[1] = 2;
+    const hv = new Uint8Array(36); hv[0] = ITEM.HASH_VALUE; hv[1] = 9;
+    return picobinBlock([t, ver, hd, hv]);
+  }
+  function tableBlock() {
+    const pt = new Uint8Array(8); pt[0] = ITEM.PARTITION_TABLE; pt[1] = 2;
+    return picobinBlock([pt]);
+  }
+
+  // An image: vectors, a PICOBIN block at 0x138, the PS250 name, filler.
+  function image(kib, { tbyb = false, name = "PS250 0.5.0 (2026-12-03 08:00)", major = 5, minor = 0 } = {}) {
+    const img = new Uint8Array(Math.ceil((kib * 1024) / PAGE) * PAGE);
+    for (let i = 0; i < img.length; i += 1) img[i] = (i * 31 + (i >> 8) * 7) & 0xff;
+    const v = new DataView(img.buffer);
+    v.setUint32(0, 0x20082000, true); v.setUint32(4, 0x10000101, true);
+    img.fill(0, 8, SECTOR);
+    img.set(imageDefBlock(tbyb, major, minor), 0x138);
+    if (name) img.set(Array.from(name + "\0", (c) => c.charCodeAt(0)), 0x2400);
+    return img;
+  }
+  // Like ps250-X.Y.Z-ripristino.uf2: table at 0, slot A at 0x2000, copy in slot B.
+  function recovery(kib = 300) {
+    const a = image(kib);
+    const flat = new Uint8Array(0x202000 + a.length).fill(0xff);
+    flat.set(tableBlock(), 0);
+    flat.set(a, 0x2000);
+    flat.set(a, 0x202000);
+    return flat;
+  }
+
+  function uf2(flat, family = FAMILY.ABSOLUTE, { absBlock = false } = {}) {
+    const blocks = [];
+    const block = (addr, fam, payload) => {
+      const b = new Uint8Array(512);
+      const v = new DataView(b.buffer);
+      v.setUint32(0, 0x0a324655, true); v.setUint32(4, 0x9e5d5157, true);
+      v.setUint32(8, 0x2000, true); v.setUint32(12, addr, true); v.setUint32(16, PAGE, true);
+      v.setUint32(28, fam, true); b.set(payload, 32); v.setUint32(508, 0x0ab16f30, true);
+      return b;
+    };
+    if (absBlock) blocks.push(block(0x10ffff00, FAMILY.ABSOLUTE, new Uint8Array(PAGE).fill(0xef)));
+    for (let p = 0; p * PAGE < flat.length; p += 1) blocks.push(block(FLASH_BASE + p * PAGE, family, flat.subarray(p * PAGE, (p + 1) * PAGE)));
+    blocks.forEach((b, i) => { const v = new DataView(b.buffer); v.setUint32(20, i, true); v.setUint32(24, blocks.length, true); });
+    const out = new Uint8Array(blocks.length * 512);
+    blocks.forEach((b, i) => out.set(b, i * 512));
+    return out.buffer;
+  }
+
+  // navigator.usb with one RP2350 in BOOTSEL. failAfter: unplug after that many PICOBOOT writes.
+  class FakeUsb {
+    constructor(opts = {}) {
+      this.opts = Object.assign({ speed: 1, failAfter: Infinity }, opts);
+      this.listeners = { connect: [], disconnect: [] };
+      this.flash = new Map();
+      this.flash.set(0x103fc000, new Uint8Array(SECTOR).fill(0x5a)); // settings: must survive
+      this.permitted = false;
+      this.writes = 0;
+      this.ops = [];
+      this.device = this.makeBoot();
+    }
+    addEventListener(type, fn) { (this.listeners[type] || []).push(fn); }
+    removeEventListener(type, fn) { const l = this.listeners[type] || []; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }
+    async getDevices() { return this.device && this.permitted ? [this.device] : []; }
+    async requestDevice({ filters }) {
+      const d = this.device;
+      if (d && filters.some((f) => f.vendorId === d.vendorId && (f.productId === undefined || f.productId === d.productId))) {
+        this.permitted = true;
+        return d;
+      }
+      const e = new Error("No device selected."); e.name = "NotFoundError"; throw e;
+    }
+    // What the bootrom would boot: "bootsel" when sector 0 has nothing.
+    boots() {
+      const s0 = this.flash.get(FLASH_BASE);
+      if (!s0) return "bootsel";
+      return Core.blocks(s0, 0).length ? "image" : "bootsel";
+    }
+    makeBoot() {
+      const sim = this;
+      const d = {
+        vendorId: 0x2e8a, productId: 0x000f, productName: "RP2350 Boot", opened: false, gone: false,
+        configuration: null,
+        configurations: [{ interfaces: [
+          { interfaceNumber: 0, alternates: [{ interfaceClass: 0x08, interfaceSubclass: 0x06, interfaceProtocol: 0x50, endpoints: [] }] },
+          { interfaceNumber: 1, alternates: [{ interfaceClass: 0xff, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+            { endpointNumber: 3, direction: "out", type: "bulk" }, { endpointNumber: 4, direction: "in", type: "bulk" }] }] },
+        ] }],
+        async open() { if (this.gone) throw new Error("NetworkError: device gone"); this.opened = true; },
+        async close() { this.opened = false; },
+        async selectConfiguration() { this.configuration = this.configurations[0]; },
+        async claimInterface() { if (this.gone) throw new Error("NetworkError"); },
+        async clearHalt() {},
+      };
+      let pending = null, lastStatus = 0;
+      d.controlTransferOut = async (setup) => {
+        if (d.gone) throw new Error("NetworkError");
+        if (setup.request === PB.IF_RESET) { pending = null; lastStatus = 0; return { status: "ok" }; }
+        return { status: "stall" };
+      };
+      d.controlTransferIn = async (setup) => {
+        if (setup.request === PB.IF_STATUS) { const b = new DataView(new ArrayBuffer(16)); b.setUint32(4, lastStatus, true); return { status: "ok", data: b }; }
+        return { status: "stall" };
+      };
+      const range = (c) => [Core.u32(c, 16), Core.u32(c, 20)];
+      d.transferOut = async (ep, data) => {
+        if (d.gone) throw new Error("NetworkError: device gone");
+        await Core.sleep(0);
+        const c = data instanceof Uint8Array ? data : new Uint8Array(data);
+        if (pending && pending.kind === "write-data") {
+          const [addr, size] = pending.range;
+          if (sim.writes >= sim.opts.failAfter) { d.gone = true; throw new Error("NetworkError: unplugged"); }
+          sim.writes += 1;
+          sim.ops.push(["write", addr]);
+          for (let o = 0; o < size; o += SECTOR) {
+            const s = (sim.flash.get(addr + o) || new Uint8Array(SECTOR).fill(0xff)).slice();
+            for (let i = 0; i < SECTOR; i += 1) s[i] &= c[o + i]; // flash can only clear bits
+            sim.flash.set(addr + o, s);
+          }
+          pending = { kind: "ack-in" };
+          return { status: "ok", bytesWritten: c.length };
+        }
+        if (pending && pending.kind === "ack-out") { pending = null; return { status: "ok", bytesWritten: c.length }; }
+        if (Core.u32(c, 0) !== PB.MAGIC) return { status: "stall" };
+        const id = c[8];
+        if (id === PB.ERASE) {
+          const [addr, size] = range(c);
+          if (addr >= 0x103fc000 || addr + size > 0x103fc000) { lastStatus = 3; return { status: "stall" }; }
+          sim.ops.push(["erase", addr, size]);
+          for (let o = 0; o < size; o += SECTOR) sim.flash.set(addr + o, new Uint8Array(SECTOR).fill(0xff));
+          pending = { kind: "ack-in" };
+        } else if (id === PB.WRITE) {
+          pending = { kind: "write-data", range: range(c) };
+        } else if (id === PB.READ) {
+          pending = { kind: "read-data", range: range(c) };
+        } else if (id === PB.REBOOT2) {
+          sim.ops.push(["reboot"]);
+          pending = { kind: "ack-in", reboot: true };
+        } else {
+          pending = { kind: "ack-in" };
+        }
+        return { status: "ok", bytesWritten: c.length };
+      };
+      d.transferIn = async (ep, length) => {
+        if (d.gone) throw new Error("NetworkError: device gone");
+        await Core.sleep(0);
+        if (pending && pending.kind === "read-data") {
+          const [addr, size] = pending.range;
+          const out = new Uint8Array(size);
+          for (let o = 0; o < size; o += SECTOR) out.set(sim.flash.get(addr + o) || new Uint8Array(SECTOR).fill(0xff), o);
+          pending = { kind: "ack-out" };
+          return { status: "ok", data: new DataView(out.buffer) };
+        }
+        if (pending && pending.kind === "ack-in") {
+          const reboot = pending.reboot;
+          pending = null;
+          if (reboot) setTimeout(() => { d.gone = true; sim.device = null; for (const fn of sim.listeners.disconnect) fn({ device: d }); }, 10);
+          return { status: "ok", data: new DataView(new ArrayBuffer(length)) };
+        }
+        return { status: "stall" };
+      };
+      return d;
+    }
+  }
+
+  return { image, recovery, uf2, FakeUsb };
+})();
+
+if (typeof module !== "undefined") module.exports = { Core, Sim };
+</script>
+
+<script id="ui">
+"use strict";
+(() => {
+  if (typeof document === "undefined") return;
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const demo = params.has("demo");
+  const app = window.AndroidUsb ? "android" : "";
+
+  const STRINGS = {
+    it: {
+      "topbar.sub": "Ripristino del Pico",
+      "hero.title": "Ripristina il firmware del Pico",
+      "hero.text": "Per un Pico che non parte più o che deve tornare a un firmware PS250 pulito. Il Pico deve essere in modalità BOOTSEL (compare come «RP2350»). Impostazioni e controller abbinati restano.",
+      "demo.banner": "Modalità demo: il Pico è simulato, nessun dispositivo USB viene toccato.",
+      "demo.sample": "Usa un file di esempio",
+      "nousb": "Questo browser non supporta WebUSB. Usa Chrome o Edge su Windows, Linux o Android, oppure copia il file .uf2 sull'unità «RP2350» (vedi sotto).",
+      "file.title": "Scegli il file di ripristino",
+      "file.sub": "ps250-X.Y.Z-ripristino.uf2 dalle release (non il .uf2 di aggiornamento, che è per il plugin).",
+      "file.pick": "Trascina qui il file .uf2",
+      "file.hint": "oppure tocca per sceglierlo",
+      "file.bundled": "Usa il file incluso",
+      "file.name": "Firmware",
+      "file.kind": "Tipo",
+      "file.size": "Dati",
+      "file.file": "File",
+      "kind.recovery": "Ripristino A/B",
+      "kind.flat": "Firmware semplice",
+      "dev.title": "Collega il Pico in BOOTSEL",
+      "dev.sub": "Collega il cavo USB del Pico a questo dispositivo, con la BC-250 spenta.",
+      "dev.connect": "Cerca il Pico",
+      "up.title": "Ripristina",
+      "up.sub": "Circa un minuto. Se si interrompe, il Pico resta in BOOTSEL: ricollegalo e ripeti.",
+      "up.go": "Ripristina il firmware",
+      "up.done": "Ripristino completato",
+      "log": "Dettagli tecnici",
+      "phase.erase": "Cancellazione…",
+      "phase.write": "Scrittura…",
+      "phase.verify": "Verifica…",
+      "phase.final": "Ultimo settore…",
+      "phase.reboot": "Riavvio del Pico…",
+      "badge.boot": "RP2350 in BOOTSEL",
+      "msg.boot": "Pico pronto. Assicurati che sia quello del bridge.",
+      "msg.notBoot": "Il dispositivo scelto non è un RP2350 in BOOTSEL.",
+      "msg.noneFound": "Nessun Pico in BOOTSEL collegato. Collegalo (con un adattatore OTG) e riprova, oppure consenti l'accesso quando Android lo chiede.",
+      "msg.retry": "Il Pico resta in BOOTSEL: ricollegalo e ripeti, il firmware di prima non serve.",
+      "done.text": "Ricollega il Pico alla BC-250: parte con",
+      "err.uf2-format": "Il file non è un .uf2 valido.",
+      "err.uf2-rp2040": "Questo firmware è per RP2040 (Pico 1), non per il Pico 2 W.",
+      "err.uf2-family": "Il file non è un firmware per RP2350.",
+      "err.uf2-layout": "Struttura del file non supportata.",
+      "err.uf2-range": "Il file scriverebbe sopra impostazioni e abbinamenti (oltre 0x3FC000): rifiutato.",
+      "err.uf2-empty": "Il file non contiene dati da scrivere.",
+      "err.uf2-start": "Il file non contiene l'inizio della flash.",
+      "err.uf2-image": "Il file non contiene un firmware avviabile per RP2350.",
+      "err.uf2-update": "Questo è il file di aggiornamento (si carica con il plugin Decky). Per il ripristino serve ps250-X.Y.Z-ripristino.uf2.",
+      "err.not-ps250": "Questo .uf2 non è un firmware PS250: per sicurezza viene rifiutato.",
+      "err.timeout": "Il Pico non risponde.",
+      "err.verify": "La verifica dopo la scrittura non coincide.",
+      "err.picoboot": "Errore del bootloader durante la scrittura.",
+      "err.picoboot-missing": "L'interfaccia di scrittura del bootloader non è disponibile.",
+      "err.picoboot-reset": "Il bootloader non risponde.",
+      "err.generic": "Operazione non riuscita.",
+      "help.title": "Prima di iniziare",
+      "help.boot.t": "Portare il Pico in BOOTSEL",
+      "help.boot.p": "Se nella flash non c'è un firmware valido (per esempio dopo una scrittura interrotta), il Pico entra in BOOTSEL da solo. Se il firmware funziona: nel plugin, sezione Firmware, attiva «Modalità aggiornamento al prossimo collegamento», spegni la BC-250 e collega il Pico a questo dispositivo. Senza case aperto, il tasto BOOTSEL non serve.",
+      "help.off.t": "BC-250 spenta",
+      "help.off.p": "Il Pico alimenta il pulsante di accensione: scollegalo o riprogrammalo solo con la BC-250 spenta.",
+      "help.safe.t": "Scrittura sicura",
+      "help.safe.p": "L'inizio della flash si scrive per ultimo e ogni firmware ha un hash controllato all'avvio: un'interruzione lascia il Pico in BOOTSEL, mai con un firmware a metà. Impostazioni e abbinamenti non vengono toccati.",
+      "help.linux.t": "Linux",
+      "help.linux.p": "Una volta sola, consenti al browser l'accesso al Pico in BOOTSEL:",
+      "help.drive.t": "Senza WebUSB",
+      "help.drive.p": "In BOOTSEL il Pico compare come unità «RP2350»: copia il file ps250-X.Y.Z-ripristino.uf2 sull'unità. Il Pico si riavvia da solo quando ha finito.",
+      "footer": "Funziona interamente sul tuo dispositivo, il file non viene caricato da nessuna parte",
+    },
+    en: {
+      "topbar.sub": "Pico recovery",
+      "hero.title": "Restore the Pico firmware",
+      "hero.text": "For a Pico that no longer starts, or that should go back to a clean PS250 firmware. The Pico must be in BOOTSEL mode (it shows up as “RP2350”). Settings and paired controllers are kept.",
+      "demo.banner": "Demo mode: the Pico is simulated, no USB device is touched.",
+      "demo.sample": "Use a sample file",
+      "nousb": "This browser does not support WebUSB. Use Chrome or Edge on Windows, Linux or Android, or copy the .uf2 file onto the “RP2350” drive (see below).",
+      "file.title": "Choose the recovery file",
+      "file.sub": "ps250-X.Y.Z-ripristino.uf2 from the releases (not the update .uf2, which is for the plugin).",
+      "file.pick": "Drop the .uf2 file here",
+      "file.hint": "or tap to choose it",
+      "file.bundled": "Use the included file",
+      "file.name": "Firmware",
+      "file.kind": "Type",
+      "file.size": "Data",
+      "file.file": "File",
+      "kind.recovery": "A/B recovery",
+      "kind.flat": "Plain firmware",
+      "dev.title": "Connect the Pico in BOOTSEL",
+      "dev.sub": "Plug the Pico's USB cable into this device, with the BC-250 off.",
+      "dev.connect": "Find the Pico",
+      "up.title": "Restore",
+      "up.sub": "About a minute. If it is interrupted, the Pico stays in BOOTSEL: reconnect it and repeat.",
+      "up.go": "Restore the firmware",
+      "up.done": "Recovery complete",
+      "log": "Technical details",
+      "phase.erase": "Erasing…",
+      "phase.write": "Writing…",
+      "phase.verify": "Verifying…",
+      "phase.final": "Last sector…",
+      "phase.reboot": "Restarting the Pico…",
+      "badge.boot": "RP2350 in BOOTSEL",
+      "msg.boot": "Pico ready. Make sure it is the bridge's one.",
+      "msg.notBoot": "The selected device is not an RP2350 in BOOTSEL.",
+      "msg.noneFound": "No Pico in BOOTSEL is connected. Plug it in (with an OTG adapter) and try again, or allow access when Android asks.",
+      "msg.retry": "The Pico stays in BOOTSEL: reconnect it and repeat, the previous firmware is not needed.",
+      "done.text": "Plug the Pico back into the BC-250: it starts with",
+      "err.uf2-format": "The file is not a valid .uf2.",
+      "err.uf2-rp2040": "This firmware is for RP2040 (Pico 1), not for the Pico 2 W.",
+      "err.uf2-family": "The file is not an RP2350 firmware.",
+      "err.uf2-layout": "Unsupported file layout.",
+      "err.uf2-range": "The file would overwrite settings and pairings (past 0x3FC000): refused.",
+      "err.uf2-empty": "The file has no data to write.",
+      "err.uf2-start": "The file does not contain the start of the flash.",
+      "err.uf2-image": "The file has no bootable RP2350 firmware.",
+      "err.uf2-update": "This is the update file (loaded with the Decky plugin). Recovery needs ps250-X.Y.Z-ripristino.uf2.",
+      "err.not-ps250": "This .uf2 is not a PS250 firmware: refused for safety.",
+      "err.timeout": "The Pico does not answer.",
+      "err.verify": "Read-back after writing does not match.",
+      "err.picoboot": "Bootloader error while writing.",
+      "err.picoboot-missing": "The bootloader write interface is not available.",
+      "err.picoboot-reset": "The bootloader does not answer.",
+      "err.generic": "The operation failed.",
+      "help.title": "Before you start",
+      "help.boot.t": "Getting the Pico into BOOTSEL",
+      "help.boot.p": "If the flash holds no valid firmware (after an interrupted write, for example), the Pico enters BOOTSEL by itself. If the firmware works: in the plugin's Firmware section turn on “Update mode on next connection”, switch the BC-250 off and plug the Pico into this device. No need to open the case for the BOOTSEL button.",
+      "help.off.t": "BC-250 off",
+      "help.off.p": "The Pico drives the power button: unplug or reprogram it only with the BC-250 off.",
+      "help.safe.t": "Safe write",
+      "help.safe.p": "The start of the flash is written last and every firmware carries a hash checked at boot: an interruption leaves the Pico in BOOTSEL, never with half a firmware. Settings and pairings are not touched.",
+      "help.linux.t": "Linux",
+      "help.linux.p": "Once, give the browser access to the Pico in BOOTSEL:",
+      "help.drive.t": "Without WebUSB",
+      "help.drive.p": "In BOOTSEL the Pico shows up as an “RP2350” drive: copy the ps250-X.Y.Z-ripristino.uf2 file onto it. The Pico restarts by itself when done.",
+      "footer": "Runs entirely on your device, the file is not uploaded anywhere",
+    },
+  };
+
+  const stored = { get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
+                   set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* not available */ } } };
+  let lang = (stored.get("ps250-lang") || navigator.language || "en").toLowerCase().startsWith("it") ? "it" : "en";
+  const t = (key) => STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
+
+  const usb = demo ? new Sim.FakeUsb({ speed: 1 }) : app === "android" ? Core.androidUsb(window.AndroidUsb, window) : navigator.usb;
+  if (demo) document.body.classList.add("demo");
+  if (!usb) document.body.classList.add("no-usb");
+  if (!/Linux/.test(navigator.userAgent) || /Android/.test(navigator.userAgent)) $("tip-linux").hidden = true;
+  if (app) $("tip-drive").hidden = true;
+
+  const state = { image: null, fileName: "", device: null, busy: false, done: false, error: "" };
+
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+    document.querySelectorAll(".lang button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    renderFile(); renderDevice();
+  }
+
+  const logEl = $("log");
+  const log = (line) => { logEl.textContent += `${new Date().toLocaleTimeString()}  ${line}\n`; logEl.scrollTop = logEl.scrollHeight; };
+
+  function message(el, kind, text, icon = kind === "ok" ? "i-check" : kind === "info" ? "i-info" : "i-warn") {
+    if (!text) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = `msg ${kind}`;
+    el.querySelector("use").setAttribute("href", `#${icon}`);
+    el.querySelector("span").textContent = text;
+  }
+  const errorText = (error) => {
+    const code = error && error.code;
+    if (code && STRINGS.en[`err.${code}`]) return t(`err.${code}`);
+    return `${t("err.generic")} ${error && error.message ? `(${error.message})` : ""}`;
+  };
+  const badge = (kind, icon, text) => `<span class="badge ${kind}"><svg class="icon"><use href="#${icon}"/></svg>${text}</span>`;
+
+  function setCards() {
+    const fileOk = Boolean(state.image);
+    const devOk = Boolean(state.device);
+    $("card-file").className = `card ${fileOk ? "done" : "active"}`;
+    $("card-device").className = `card ${!fileOk ? "locked" : devOk ? "done" : "active"}`;
+    $("card-update").className = `card ${state.done ? "done" : fileOk && devOk ? "active" : "locked"}`;
+    $("update").disabled = !(fileOk && devOk) || state.busy || state.done;
+    $("update").hidden = state.done;
+    $("connect").disabled = state.busy;
+  }
+
+  // ---- step 1: file ------------------------------------------------------------------------------
+  function renderFile() {
+    const facts = $("file-facts");
+    if (!state.image) { facts.hidden = true; setCards(); return; }
+    const id = state.image.ident;
+    facts.hidden = false;
+    $("f-name").textContent = (id.name || "PS250") + (id.built ? ` · ${id.built} UTC` : "");
+    $("f-kind").textContent = t(`kind.${id.kind}`);
+    $("f-size").textContent = `${(state.image.bytes / 1024).toFixed(0)} KB`;
+    $("f-file").textContent = state.fileName;
+    setCards();
+  }
+
+  async function loadFile(name, buffer) {
+    state.image = null; state.fileName = name; state.done = false; $("done").hidden = true;
+    message($("file-msg"), "bad", "");
+    try {
+      const image = Core.parseUf2(buffer);
+      state.image = image;
+      log(`file ${name}: ${image.ident.kind} ${image.ident.name}, ${image.order.length} sectors, end ${Core.hex(image.end)}`);
+    } catch (error) {
+      message($("file-msg"), "bad", errorText(error));
+      log(`file ${name}: ${error.message}`);
+    }
+    renderFile();
+  }
+
+  const input = $("file-input");
+  input.addEventListener("change", async () => { const f = input.files[0]; if (f) await loadFile(f.name, await f.arrayBuffer()); input.value = ""; });
+  const drop = $("drop");
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", async (e) => { const f = e.dataTransfer.files[0]; if (f) await loadFile(f.name, await f.arrayBuffer()); });
+
+  // The apps (and a page published next to the file) carry the recovery file of their release.
+  const BUNDLED = "ps250-ripristino.uf2";
+  async function loadBundled(quiet) {
+    try {
+      const r = await fetch(BUNDLED, { cache: "no-store" });
+      if (!r.ok) throw new Error(String(r.status));
+      $("bundled-row").hidden = false;
+      await loadFile(BUNDLED, await r.arrayBuffer());
+    } catch (error) {
+      if (!quiet) message($("file-msg"), "bad", errorText(error));
+    }
+  }
+  $("bundled").addEventListener("click", () => loadBundled(false));
+  if (demo) {
+    $("demo-file-row").hidden = false;
+    $("demo-file").addEventListener("click", () => loadFile("ps250-0.5.0-ripristino.uf2", Sim.uf2(Sim.recovery(300))));
+  } else if (location.protocol !== "file:") {
+    void loadBundled(true);
+  }
+
+  // ---- step 2: device ----------------------------------------------------------------------------
+  function renderDevice() {
+    const msg = $("dev-msg"), slot = $("dev-badge");
+    slot.innerHTML = ""; message(msg, "info", "");
+    if (state.device) {
+      slot.innerHTML = badge("info", "i-chip", t("badge.boot"));
+      message(msg, "warn", t("msg.boot"));
+    } else if (state.error) {
+      message(msg, "bad", state.error);
+    }
+    setCards();
+  }
+
+  $("connect").addEventListener("click", async () => {
+    state.error = "";
+    try {
+      const device = await usb.requestDevice({ filters: [Core.BOOT_ID] });
+      if (!Core.isBoot(device)) { state.error = t("msg.notBoot"); state.device = null; }
+      else { state.device = device; state.done = false; $("done").hidden = true; log("device: RP2350 Boot"); }
+    } catch (error) {
+      if (error && error.name === "NotFoundError") { if (app) state.error = t("msg.noneFound"); }
+      else state.error = errorText(error);
+    }
+    renderDevice();
+  });
+
+  // ---- step 3: write -------------------------------------------------------------------------------
+  const progress = (phase, fraction) => {
+    $("progress").hidden = false;
+    $("phase").textContent = t(`phase.${phase}`);
+    const pct = Math.round(fraction * 100);
+    $("fill").style.width = `${pct}%`;
+    $("pct").textContent = `${pct}%`;
+  };
+
+  $("update").addEventListener("click", async () => {
+    if (state.busy || !state.image || !state.device) return;
+    state.busy = true; setCards();
+    message($("up-msg"), "info", "");
+    $("done").hidden = true;
+    try {
+      await Core.flashImage(state.device, state.image, progress, log);
+      state.device = null; state.done = true;
+      $("progress").hidden = true;
+      $("done").hidden = false;
+      $("done-text").textContent = ` ${t("done.text")} ${state.image.ident.name || "PS250"}.`;
+    } catch (error) {
+      log(`write: ${error.message}`);
+      message($("up-msg"), "bad", `${errorText(error)} ${t("msg.retry")}`);
+      state.device = null;
+    } finally {
+      state.busy = false; setCards(); renderDevice();
+    }
+  });
+
+  document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", () => {
+    lang = b.dataset.lang; stored.set("ps250-lang", lang); applyLang();
+  }));
+  if (usb) usb.addEventListener("disconnect", (e) => {
+    if (!state.busy && state.device === e.device) { state.device = null; renderDevice(); }
+  });
+  applyLang();
+})();
+</script>
+</body>
+</html>

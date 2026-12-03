@@ -18,6 +18,9 @@ bool pb_pad_connesso(uint8_t slot);
 // Connessione o abbinamento Bluetooth in corso (in quei momenti niente scritture in flash).
 bool pb_setup_bt();
 
+// Il chip Bluetooth e' acceso e BTstack funziona (HCI_STATE_WORKING).
+bool pb_bt_pronto();
+
 // Abbinamento: finestra di 30 s di DS5-Linux-Bridge. Con un solo controller ammesso quello
 // connesso viene prima disconnesso (abbinamento conservato).
 void pb_avvia_abbinamento();

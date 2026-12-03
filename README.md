@@ -1,13 +1,16 @@
 # BC-250 Pico Power Bridge
 
+**English** · [Italiano](README.it.md)
+
 Turn an **AMD BC-250** board (running Bazzite / SteamOS) into a console that wakes up
 when you press the PS button on a **DualSense**.
 
-A **Raspberry Pi Pico 2 W**, powered from the ATX 5 V standby rail, runs a fork of
-[DS5Dongle](https://github.com/awalol/DS5Dongle) (low-latency wireless DualSense → USB)
-and also controls the power supply's `PS_ON` line through an optocoupler. An optional
-12 mm illuminated push button on the case front adds power-on, forced power-off and
-pairing.
+A **Raspberry Pi Pico 2 W**, powered from the ATX 5 V standby rail, runs **PS250**: the
+[DS5-Linux-Bridge](https://github.com/kungaa/ds5-linux-bridge) firmware (low-latency wireless
+DualSense → USB, with speaker, microphone and HD haptics) plus the code that controls the power
+supply's `PS_ON` line through an optocoupler. An optional 12 mm illuminated push button on the
+case front adds power-on, forced power-off and pairing. A [Decky plugin](decky-plugin/) manages
+everything from the SteamOS Quick Access menu, firmware updates included.
 
 ![Finished board](docs/images/final.png)
 
@@ -22,6 +25,41 @@ pairing.
   and connections are ignored for 15 s.
 - **Button:** while off, any press powers on. While on: hold 4 s = forced power-off,
   double click = pairing mode (30 s), single click = reserved.
+- **DualSense combinations** (hold them):
+
+  | Combination | Time | Effect |
+  | --- | --- | --- |
+  | Create + Options + L1 + R1 | 5 s | forced power-off |
+  | Create + Options + L2 + R2 | 5 s | forced restart |
+  | PS + Options | 1.5 s | turns off that controller only |
+
+- **Latency first:** the input, audio and Bluetooth paths are the ones of DS5-Linux-Bridge,
+  checked instruction by instruction at every build (`firmware/strumenti/confronta_codice.py`).
+  The PS250 code runs beside them. WiFi stays off, so the radio is all for Bluetooth.
+
+## Software
+
+**Firmware (PS250 0.5.0)**
+- Wireless DualSense as a wired one for SteamOS: audio in the headphones, microphone, HD
+  haptics, touchpad.
+- **Safe updates.** The new firmware is written into the free half of the flash while the old
+  one keeps running. It is installed when the BC-250 is switched off and starts on trial. If it
+  is damaged, does not start or loses power, the chip goes back to the previous one by itself.
+  See [`firmware/docs/AGGIORNAMENTO.md`](firmware/docs/AGGIORNAMENTO.md).
+- **Audio-only mode** for listening with the pad: the buttons stop reaching SteamOS (sticks
+  centred, nothing pressed), the battery is still shown, the pad never turns off for
+  inactivity. Haptics, vibration and LEDs are off and the light bar plays an effect of your
+  choice. You leave it by holding a combination of your choice (2–5 s), by disconnecting the
+  pad or from the plugin; the next connection is always a normal one.
+- Settings and paired controllers live outside the firmware area: updates and recovery keep them.
+
+**[Decky plugin](decky-plugin/)** (Quick Access menu, Italian or English following Steam):
+collapsible sections for the controller battery, the top-bar icon, audio-only mode, the pad's
+volume and microphone, paired controllers, bridge settings and the firmware (version with
+build date, updates from GitHub or from a file, going back to the previous version, log).
+
+**Recovery** for a Pico that does not start any more: copy the recovery file onto its `RP2350`
+drive, or use the recovery page in Chrome/Edge. See [Firmware](#firmware).
 
 ## Repository layout
 
@@ -29,8 +67,11 @@ pairing.
 | --- | --- |
 | [`docs/Complete_manual_Pico2W_BC250_EN.pdf`](docs/Complete_manual_Pico2W_BC250_EN.pdf) | **Start here.** 44-page step-by-step manual: part 1 the board, part 2 the power button. Every step has a 3D render, hole diagram and multimeter checks. |
 | [`docs/images/`](docs/images/) | Renders used in the manual |
-| [`firmware/prompt.md`](firmware/prompt.md) | The prompt used to generate the firmware with Claude Code (fork of DS5Dongle) |
-| [`firmware/tests/`](firmware/tests/) | MicroPython hardware tests from the manual (run them before flashing the firmware) |
+| [`firmware/`](firmware/) | PS250 firmware source (DS5-Linux-Bridge + PS250 code, GPLv3). Build: `firmware/strumenti/compila.sh` |
+| [`firmware/docs/`](firmware/docs/) | Update design and flash map (`AGGIORNAMENTO.md`), USB protocol (`PROTOCOLLO_USB.md`) |
+| [`decky-plugin/`](decky-plugin/) | Decky Loader plugin: battery in the top bar, audio-only mode, pad audio, pairings, settings, firmware updates |
+| [`recovery/`](recovery/) | Recovery tools: page ([`ui/`](recovery/ui/)); Android and Windows apps, not released yet |
+| [`hardware/test/`](hardware/test/) | MicroPython hardware tests from the manual (run them before flashing the firmware) |
 | [`hardware/enclosure/`](hardware/enclosure/) | 3D-printed case for the board (OpenSCAD source + STL) |
 | [`hardware/redux-button-adapter/`](hardware/redux-button-adapter/) | Adapter to fit a 12 mm button in the REDUX BC-250 case faceplate |
 | [`hardware/ssd-spacer/`](hardware/ssd-spacer/) | Dummy 2.5" SSD to fill the unused drive slot of the REDUX case |
@@ -205,9 +246,9 @@ Thanks to D1 the Pico can be on USB and 5 V standby at the same time.
 
 | Test | Setup | Expected result |
 | --- | --- | --- |
-| [`01_psu_on_off.py`](firmware/tests/01_psu_on_off.py) | BC-250 PCIe power and TPMS1 unplugged, **old PS_ON jumper removed**, PSU plugged in. First measure ~4.7 V between C13-R8 and C2-R3 with USB disconnected. | PSU runs for 10 s, then back to standby (or 12 V on the PCIe connector if the fan is semi-passive). |
-| [`02_sense_input.py`](firmware/tests/02_sense_input.py) | Identify TPMS1 by position: find the empty pin 13; in the same row, on the side with more pins, the first is 11 and the second is **9**; **12** is opposite 11. With the BC-250 on, pins 9 and 15 read 3.3 V; after shutdown pin 9 drops to 0 V. Orange on 9, black on 12. | "BC250 ON" a few seconds after power-on, "BC250 off" after shutting down from SteamOS. |
-| [`03_bootsel_power_toggle.py`](firmware/tests/03_bootsel_power_toggle.py) | Start with the BC-250 off. | BOOTSEL powers on; ~3 s after a SteamOS shutdown the PSU goes to standby. Saved as `main.py` it works as a stopgap until the real firmware. |
+| [`01_psu_on_off.py`](hardware/test/01_psu_on_off.py) | BC-250 PCIe power and TPMS1 unplugged, **old PS_ON jumper removed**, PSU plugged in. First measure ~4.7 V between C13-R8 and C2-R3 with USB disconnected. | PSU runs for 10 s, then back to standby (or 12 V on the PCIe connector if the fan is semi-passive). |
+| [`02_sense_input.py`](hardware/test/02_sense_input.py) | Identify TPMS1 by position: find the empty pin 13; in the same row, on the side with more pins, the first is 11 and the second is **9**; **12** is opposite 11. With the BC-250 on, pins 9 and 15 read 3.3 V; after shutdown pin 9 drops to 0 V. Orange on 9, black on 12. | "BC250 ON" a few seconds after power-on, "BC250 off" after shutting down from SteamOS. |
+| [`03_bootsel_power_toggle.py`](hardware/test/03_bootsel_power_toggle.py) | Start with the BC-250 off. | BOOTSEL powers on; ~3 s after a SteamOS shutdown the PSU goes to standby. Saved as `main.py` it works as a stopgap until the real firmware. |
 
 > Stopping or restarting a script can drop GP8 and cut power instantly: with the BC-250 on,
 > shut it down from SteamOS first.
@@ -256,10 +297,10 @@ with the Pico's internal pull-up. The two contact wires are interchangeable.
 | 7 | C14-R8, button released | C18-R8 |
 
 Button tests (Pico on USB **and** PSU plugged in, since the LED runs on 5 V standby):
-[`04_button_input.py`](firmware/tests/04_button_input.py) (pressed/released),
-[`05_button_led_breathing.py`](firmware/tests/05_button_led_breathing.py),
-[`06_button_and_led.py`](firmware/tests/06_button_and_led.py),
-[`07_click_detection.py`](firmware/tests/07_click_detection.py) (single, double, 4 s hold).
+[`04_button_input.py`](hardware/test/04_button_input.py) (pressed/released),
+[`05_button_led_breathing.py`](hardware/test/05_button_led_breathing.py),
+[`06_button_and_led.py`](hardware/test/06_button_and_led.py),
+[`07_click_detection.py`](hardware/test/07_click_detection.py) (single, double, 4 s hold).
 
 ### Installation
 
@@ -273,7 +314,8 @@ Button tests (Pico on USB **and** PSU plugged in, since the LED runs on 5 V stan
 - **ATX:** purple, black and green. **Remove the old PS_ON jumper**, or the PSU never turns off.
 - **Suspend:** disable it in SteamOS/Bazzite. In suspend pin 9 may drop and the Pico would
   cut power to a sleeping machine.
-- Keep BOOTSEL reachable if you can: it is used for pairing and firmware updates.
+- BOOTSEL does not need to be reachable: pairing is on the case button (double click) or in the
+  plugin, and updates go through the plugin.
 
 ### Troubleshooting
 
@@ -294,21 +336,93 @@ Button tests (Pico on USB **and** PSU plugged in, since the LED runs on 5 V stan
 | Button always "pressed" | C14 bridge touching C13/C15; NC button | Checks 4 and 7 |
 | PSU turns on by itself after adding the button | Solder C5 ↔ C7 across column 6 | Check 2 |
 
+## Firmware
+
+Everything is in the [Releases](../../releases):
+
+| File | What it is for |
+| --- | --- |
+| `ps250-X.Y.Z-ripristino.uf2` | **First install and recovery:** copy it onto the `RP2350` drive of a Pico in BOOTSEL |
+| `ps250-X.Y.Z.uf2` | Update, loaded with the plugin (it does not boot on its own) |
+| `ps250-X.Y.Z-migrazione.bin` | One-time move from PS250 0.4.x, loaded with the plugin |
+| `bc250-pico-bridge-vX.Y.Z.zip` | Decky plugin: *Decky → Settings → Developer → Install plugin from ZIP* |
+| `SHA256SUMS.txt` | Checksums |
+
+> Never reset or reprogram the Pico while the BC-250 is on: GP8 drops and the machine loses
+> power at once. The plugin and the firmware refuse to.
+
+### First install
+
+The BC-250 cannot flash the Pico itself: with the BC-250 off there is no USB host. Use another
+computer:
+
+1. Shut the BC-250 down from SteamOS (the PSU goes to standby).
+2. **Unplug the PSU from the wall** (or switch it off at the back). The Pico runs on 5 V
+   standby, so holding BOOTSEL while plugging the USB cable in does nothing until standby is gone.
+3. Disconnect the Pico's USB cable from the BC-250. The Pico can stay in its headers.
+4. Hold **BOOTSEL** and connect the Pico to the other computer: D1 keeps the USB 5 V out of the ATX
+   standby rail.
+5. Copy `ps250-X.Y.Z-ripristino.uf2` onto the `RP2350` drive that appears; the Pico reboots by itself.
+6. Reconnect the Pico to the BC-250, plug the PSU back in and power on with the PS button.
+
+### Updating from the plugin
+
+1. In the plugin's **Firmware** section: *Check for updates on GitHub* → *Download and check*
+   (against `SHA256SUMS.txt`), or *Choose a file…*.
+2. *Load into the Pico*: the plugin turns the controller off and sends the file to the Pico,
+   which checks it.
+3. "Ready": switch the BC-250 off as usual. 10 s later the ring does **3 fast blinks and a
+   pause**: the Pico restarts into the new firmware (about a second) and confirms it once it
+   is healthy. If you power the machine on before then, the install waits for the next shutdown.
+4. At the next start the plugin shows "Firmware updated to …" or, if the new firmware did not
+   make it, that the Pico went back to the previous version by itself.
+
+The previous version stays in the other half of the flash: *Go back to the previous version* in the
+same section returns to it at the next shutdown.
+
+### From PS250 0.4.x (once)
+
+0.4.x has no A/B halves. The plugin recognises it and loads `ps250-X.Y.Z-migrazione.bin`. After
+the shutdown, 0.4.x copies it over itself in about 10 s with the ring steady. This is the only
+step without the A/B protection. A power cut in the first ~50 ms leaves the Pico in BOOTSEL
+(recover it as below). A cut later boots the complete copy that already sits in the second half.
+
+### Recovery
+
+For a Pico that does not start, or one you want back on a clean PS250. Settings and pairings are
+kept.
+
+1. **Get it into BOOTSEL.** If the flash holds no valid firmware (after an interrupted write, for
+   example), the Pico goes there by itself. If the firmware works, turn on *Update mode on next
+   connection* in the plugin, switch the BC-250 off and plug the Pico into the other device. The
+   BOOTSEL button works too, if you can reach it.
+2. **Write the recovery file**, with any of:
+   - **any system:** copy `ps250-X.Y.Z-ripristino.uf2` onto the `RP2350` drive;
+   - **Chrome or Edge** on Windows, Linux or Android: [`recovery/ui/index.html`](recovery/ui/index.html)
+     (WebUSB), saved and opened locally. It checks the file and reads it back after writing.
+
+Every firmware carries a hash that the chip checks at boot, and the start of the flash is
+written last. A write that stops half way leaves the Pico in BOOTSEL: repeat it.
+
 ## Build order
 
 1. Print the parts in `hardware/` (PLA or PETG, 0.2 mm layers, no supports).
 2. Build the board: [Part 1](#part-1--the-board), steps 1–12.
-3. Run tests 1–3 (`firmware/tests/01…03`) with MicroPython.
+3. Run tests 1–3 (`hardware/test/01…03`) with MicroPython.
 4. Add the button: [Part 2](#part-2--the-power-button-optional), then tests 4–7.
-5. Generate and flash the firmware from [`firmware/prompt.md`](firmware/prompt.md).
+5. Flash the firmware: [First install](#first-install).
 6. Close the board in the enclosure and mount everything in the case.
+7. Install the [Decky plugin](decky-plugin/) from the release zip.
 
 **Safety:** work with the PSU unplugged. 5 V standby is live whenever the PSU is plugged
 in and its rear switch is on, even with the fans stopped.
 
 ## Credits and licence
 
-- Firmware base: [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle) (see its own licence).
+- Firmware base: [DS5-Linux-Bridge](https://github.com/kungaa/ds5-linux-bridge) v2.3.0-beta.1
+  (GPLv3), itself a fork of [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle) (MIT).
+- Decky plugin: the header-patching idea comes from [MagicPods](https://github.com/steam3d/MagicPodsDecky) (independent implementation).
 - The REDUX case and faceplate are third-party designs; only the adapter and the spacer are part of this project.
 
-Everything in this repository is released under the [MIT licence](LICENSE).
+The firmware in [`firmware/`](firmware/) is released under the [GPLv3](firmware/LICENSE), like
+DS5-Linux-Bridge. Everything else in this repository is released under the [MIT licence](LICENSE).

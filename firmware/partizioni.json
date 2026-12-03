@@ -1,0 +1,24 @@
+{
+  "version": [1, 0],
+  "unpartitioned": {
+    "families": ["absolute"],
+    "permissions": {"secure": "rw", "nonsecure": "rw", "bootloader": "rw"}
+  },
+  "partitions": [
+    {
+      "name": "PS250 A",
+      "start": "8K",
+      "size": "2040K",
+      "families": ["rp2350-arm-s"],
+      "permissions": {"secure": "rw", "nonsecure": "rw", "bootloader": "rw"}
+    },
+    {
+      "name": "PS250 B",
+      "start": "2056K",
+      "size": "2024K",
+      "families": ["rp2350-arm-s"],
+      "permissions": {"secure": "rw", "nonsecure": "rw", "bootloader": "rw"},
+      "link": ["a", 0]
+    }
+  ]
+}

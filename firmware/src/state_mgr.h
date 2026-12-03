@@ -22,6 +22,11 @@ void state_imposta_preamp_altoparlante(uint8_t valore);
 // least `size` bytes). Despite the historical name, this is a *getter* — host
 // inputs go through state_update(), not here.
 void state_get(uint8_t slot, uint8_t *data, uint8_t size);
+// PS250: la riga dell'host (63 byte), anche con la modalita' solo audio attiva.
+void state_get_host(uint8_t slot, uint8_t *data);
+// PS250: modalita' solo audio. state_get() manda al pad di `slot` questa riga da 63 byte al posto
+// dello stato dell'host (che resta aggiornato e torna con nullptr). Solo dal core 0.
+void state_sostituisci_riga(uint8_t slot, const uint8_t *riga);
 void state_update(uint8_t slot, const uint8_t *data, uint8_t size);
 
 // Shared effective/ownership state for hybrid muting. Mute is an audio-path

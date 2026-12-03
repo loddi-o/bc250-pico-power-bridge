@@ -17,7 +17,7 @@
 #include <cstdint>
 
 constexpr uint8_t PS250_RICHIESTA = 0x50;   // bRequest ('P'); 0x01 resta a MS OS 2.0
-constexpr uint8_t PS250_PROTOCOLLO = 1;
+constexpr uint8_t PS250_PROTOCOLLO = 2;   // 2: modalita' solo audio, slot A/B (solo aggiunte)
 constexpr uint16_t PS250_DATI_MAX = 4096;   // dati di una richiesta (un settore di flash)
 constexpr uint32_t PS250_SETTORE = 4096;
 constexpr uint8_t PS250_PAD_MAX = 4;        // voci sempre presenti nello stato
@@ -34,6 +34,8 @@ enum ComandoPs250 : uint8_t {
     CMD_REGISTRO      = 0x04,
     CMD_ERRORE        = 0x05,
     CMD_CARICAMENTO   = 0x06,
+    CMD_AUDIO_SOLO    = 0x07,  // v2: AudioSoloPs250
+    CMD_SLOT          = 0x08,  // v2: SlotPs250
     // scrittura (0x40)
     CMD_IMPOSTA       = 0x10,  // wIndex = id impostazione, dati = valore u16
     CMD_SALVA_ORA     = 0x11,  // solo senza controller connessi
@@ -50,6 +52,10 @@ enum ComandoPs250 : uint8_t {
     CMD_CARICA_FINE   = 0x42,
     CMD_CARICA_ANNULLA = 0x43,
     CMD_INSTALLA_ORA  = 0x44,  // solo a BC250 spenta
+    CMD_TORNA_PRECEDENTE = 0x45,  // v2: al prossimo spegnimento torna al firmware dell'altro slot
+    CMD_AUDIO_IMPOSTA = 0x50,  // v2: dati = ImpostazioniAudioSolo
+    CMD_AUDIO_ENTRA   = 0x51,  // v2: solo con un controller connesso
+    CMD_AUDIO_ESCI    = 0x52,  // v2
 };
 
 // --- Codici d'errore (CMD_ERRORE) --------------------------------------------
@@ -69,6 +75,10 @@ enum ErrorePs250 : uint8_t {
     ERR_NON_TROVATO  = 12,  // controller non abbinato
     ERR_PIENO        = 13,  // tabella dei nomi piena
     ERR_NON_PRONTO   = 14,  // nessun firmware pronto da installare
+    ERR_UN_SOLO_PAD  = 15,  // v2: serve esattamente un controller connesso
+    ERR_IN_PROVA     = 16,  // v2: firmware nuovo in prova, l'altro slot e' quello di riserva
+    ERR_NIENTE_PRIMA = 17,  // v2: nell'altro slot non c'e' un firmware a cui tornare
+    ERR_SLOT         = 18,  // v2: partizioni non riconosciute, aggiornamento non disponibile
 };
 
 // --- Impostazioni (CMD_IMPOSTAZIONI / CMD_IMPOSTA) ---------------------------
@@ -104,6 +114,54 @@ constexpr uint16_t CAP_FLAG_BOOTSEL      = 1u << 1;
 constexpr uint16_t CAP_REGISTRO          = 1u << 2;
 constexpr uint16_t CAP_RSSI              = 1u << 3;
 constexpr uint16_t CAP_MULTI             = 1u << 4;
+constexpr uint16_t CAP_AUDIO_SOLO        = 1u << 5;  // v2
+constexpr uint16_t CAP_AB                = 1u << 6;  // v2: slot A/B, aggiornamento con prova e ritorno
+
+// --- Slot A/B (v2) --------------------------------------------------------------
+// Partizioni della flash da 4 MB (tabella nel settore 0, vedi docs/AGGIORNAMENTO.md).
+constexpr uint32_t PS250_PART_A_INIZIO = 0x002000;
+constexpr uint32_t PS250_PART_A_FINE   = 0x200000;
+constexpr uint32_t PS250_PART_B_INIZIO = 0x202000;   // 0.4.3 appoggia la migrazione a 2 MB: l'immagine
+constexpr uint32_t PS250_PART_B_FINE   = 0x3FC000;   // finisce proprio all'inizio di B
+constexpr uint32_t PS250_IMMAGINE_MAX  = PS250_PART_B_FINE - PS250_PART_B_INIZIO;  // deve stare in tutte e due
+
+enum ModoSlot : uint8_t {
+    SLOT_SCONOSCIUTO = 0,   // partizioni non riconosciute: niente aggiornamenti
+    SLOT_PIATTO      = 1,   // senza partizioni (solo sviluppo): aggiornamento a copia della 0.4
+    SLOT_AB          = 2,
+};
+
+enum EsitoAggiornamento : uint8_t {
+    ESITO_NESSUNO    = 0,
+    ESITO_IN_PROVA   = 1,   // firmware nuovo avviato, non ancora confermato
+    ESITO_CONFERMATO = 2,   // firmware nuovo confermato in questo avvio
+    ESITO_TORNATO    = 3,   // il firmware nuovo non si e' confermato: e' tornato quello di prima
+    ESITO_RIPRISTINATO = 4, // tornato al firmware precedente su richiesta (TORNA_PRECEDENTE)
+};
+
+constexpr uint8_t SLOT_FLAG_IN_PROVA      = 1u << 0;
+constexpr uint8_t SLOT_FLAG_ALTRO_VALIDO  = 1u << 1;  // l'altro slot contiene un firmware
+constexpr uint8_t SLOT_FLAG_ALTRO_PROVA   = 1u << 2;  // ...ancora da confermare (TBYB)
+constexpr uint8_t SLOT_FLAG_RITORNO       = 1u << 3;  // TORNA_PRECEDENTE armato
+
+// --- Modalita' solo audio (v2) -----------------------------------------------------
+enum EffettoAudio : uint8_t {
+    EFF_FISSO = 0, EFF_RESPIRO = 1, EFF_PULSAZIONE = 2, EFF_ARCOBALENO = 3, EFF_ARCOBALENO_RESPIRO = 4,
+    EFF_PULSAZIONE_RGB = 5,
+};
+constexpr uint8_t PS250_N_EFFETTI = 6;
+
+// Combinazioni per uscire (almeno 3 tasti tenuti insieme).
+enum ComboUscita : uint8_t {
+    USCITA_L1_R1_CROCE = 0, USCITA_L1_R1_TRIANGOLO = 1, USCITA_L2_R2_CROCE = 2, USCITA_L3_R3_OPTIONS = 3,
+};
+constexpr uint8_t PS250_N_COMBO_USCITA = 4;
+
+enum StatoAudioSolo : uint8_t {
+    AUDIO_SPENTA = 0,
+    AUDIO_ATTIVA = 1,
+    AUDIO_USCITA = 2,       // combinazione di uscita tenuta (avanzamento in AudioSoloPs250)
+};
 
 // --- Risposte -----------------------------------------------------------------
 struct __attribute__((packed)) InfoPs250 {
@@ -177,6 +235,39 @@ struct __attribute__((packed)) CaricamentoPs250 {
     uint32_t dimensione;
 };
 static_assert(sizeof(CaricamentoPs250) == 12, "CaricamentoPs250");
+
+struct __attribute__((packed)) SlotPs250 {            // v2, CMD_SLOT
+    uint8_t modo;           // ModoSlot
+    uint8_t slot_attivo;    // 0 = A, 1 = B, 0xFF = nessuno
+    uint8_t esito;          // EsitoAggiornamento
+    uint8_t flag;           // SLOT_FLAG_*
+    uint16_t major;         // versione di questo firmware (IMAGE_DEF): 5.0 = PS250 0.5.0
+    uint16_t minor;
+    uint16_t altro_major;   // firmware nell'altro slot (0.0 se non c'e')
+    uint16_t altro_minor;
+    uint32_t capienza;      // dimensione massima di un firmware caricabile
+    uint32_t ms_conferma;   // in prova: millisecondi prima del ritorno al firmware di prima
+};
+static_assert(sizeof(SlotPs250) == 20, "SlotPs250");
+
+struct __attribute__((packed)) ImpostazioniAudioSolo {  // v2, CMD_AUDIO_IMPOSTA
+    uint8_t effetto;        // EffettoAudio
+    uint8_t rgb[3];
+    uint8_t velocita;       // 1..10
+    uint8_t luminosita;     // 1..100 (%)
+    uint8_t combo;          // ComboUscita
+    uint8_t secondi;        // 2..5: quanto tenere la combinazione
+};
+static_assert(sizeof(ImpostazioniAudioSolo) == 8, "ImpostazioniAudioSolo");
+
+struct __attribute__((packed)) AudioSoloPs250 {         // v2, CMD_AUDIO_SOLO
+    uint8_t stato;          // StatoAudioSolo
+    uint8_t slot;           // slot del controller in modalita' solo audio, 0xFF = nessuno
+    uint8_t uscita_pct;     // avanzamento della combinazione di uscita, 0..100
+    uint8_t attesa_rilascio;// 1 = uscita fatta, input ancora neutro finche' non si mollano i tasti
+    ImpostazioniAudioSolo imp;
+};
+static_assert(sizeof(AudioSoloPs250) == 12, "AudioSoloPs250");
 
 struct __attribute__((packed)) CaricaInizio {
     uint32_t dimensione;

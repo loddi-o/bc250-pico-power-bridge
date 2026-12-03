@@ -1,0 +1,90 @@
+# Builds the recovery apps of a release and attaches them to it:
+#   BC250-Ripristino-X.Y.Z.apk (Android, recovery/android) and BC250-Ripristino-X.Y.Z.exe (Windows,
+#   recovery/windows), both with the release's ps250-X.Y.Z-ripristino.uf2 inside.
+# Firmware files and the plugin zip are built and tested locally, then uploaded with the release.
+#
+# ON HOLD: the apps have not been tried with a Pico yet, so this only runs by hand. To build them
+# for every release, add back under "on:"   release: types: [published]
+#
+# Android signing (once): a PKCS12 keystore with key alias "ps250", stored as the secrets
+# ANDROID_KEYSTORE (base64 of the file) and ANDROID_KEYSTORE_PASSWORD. Without them the apk is
+# signed with a throwaway key, and a later apk cannot be installed over it.
+name: Recovery apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.5.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Recovery file of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${TAG#v}"
+          echo "V=$v" >> "$GITHUB_ENV"
+          gh release download "$TAG" --pattern "ps250-$v-ripristino.uf2" --dir in
+      - name: Android SDK parts
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" "platforms;android-34" > /dev/null
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ps250.p12"
+            echo "KEYSTORE=$RUNNER_TEMP/ps250.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE is not set: the apk is signed with a throwaway key"
+          fi
+      - name: Build
+        env:
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: recovery/android/build.sh "in/ps250-$V-ripristino.uf2" "$V" "out/BC250-Ripristino-$V.apk"
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/*.apk --clobber
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Recovery file of the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${TAG#v}"
+          echo "V=$v" >> "$GITHUB_ENV"
+          gh release download "$TAG" --pattern "ps250-$v-ripristino.uf2" --dir in
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build recovery/windows/PS250Ripristino.csproj -c Release -o out `
+            "-p:RipristinoUf2=$PWD\in\ps250-$env:V-ripristino.uf2" "-p:Version=$env:V"
+          Move-Item out/PS250Ripristino.exe "out/BC250-Ripristino-$env:V.exe"
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/BC250-Ripristino-*.exe --clobber

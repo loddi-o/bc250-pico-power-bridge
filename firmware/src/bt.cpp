@@ -1770,6 +1770,12 @@ void init_feature(uint8_t slot) {
     get_feature_data(slot, 0x70, 64);
 }
 
+// PS250: modalita' solo audio. I tasti non si usano, ma il pad non va scollegato per inattivita'.
+void bt_slot_segna_attivita(uint8_t slot) {
+    if (slot >= BT_MAX_SLOTS) return;
+    slots[slot].inactive_time = get_absolute_time();
+}
+
 void bt_slot_power_off(uint8_t slot) {
     // DualSense feature report 0x08 ("Set USB Settings 1") accepts a
     // sub-command at byte 0; sub-command 0x02 is power-off, equivalent to

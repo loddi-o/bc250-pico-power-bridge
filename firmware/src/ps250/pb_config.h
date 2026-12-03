@@ -38,7 +38,6 @@ constexpr uint32_t T_LETTURA_SENSORE_MS    = 100;   // periodo di lettura di GP2
 // --- Anello LED del tasto (comportamento fisso) ----------------------------
 constexpr uint32_t T_BOOTING_MS           = 20000; // respiro per i primi 20 s dopo un'accensione, poi fisso
 constexpr uint32_t T_LED_AGGIORNAMENTO_MS = 10;    // ogni quanto si aggiorna il livello PWM
-constexpr uint16_t LUMINOSITA_INSTALLAZIONE = 300; // anello fisso al 30% mentre si installa un firmware
 
 // --- Combinazioni sul DualSense (lette dal report, ogni T_LETTURA_PAD_MS) -----
 constexpr uint32_t T_LETTURA_PAD_MS    = 20;    // lettura del buffer del report (fuori dal percorso degli input)
@@ -55,7 +54,10 @@ constexpr uint32_t T_BOOTSEL_SERIE_MS   = 600;  // massimo fra un rilascio e la 
 // --- Servizio USB, salvataggio e aggiornamento -------------------------------
 constexpr uint32_t T_SALVATAGGIO_ATTESA_MS   = 2000;  // da quando le modifiche si fermano a quando si scrive
 constexpr uint32_t T_SALVATAGGIO_RIPROVA_MS  = 10000; // dopo una scrittura fallita
-constexpr uint32_t T_INSTALLA_DOPO_SPENTA_MS = 5000;  // installazione: macchina spenta da almeno 5 s
+constexpr uint32_t T_INSTALLA_DOPO_SPENTA_MS = 10000; // installazione: GP8 basso e GP26 basso da almeno 10 s
+constexpr uint32_t T_CONFERMA_MIN_MS         = 5000;  // firmware in prova: conferma alla prima richiesta di accensione
+constexpr uint32_t T_CONFERMA_MS             = 15000; // firmware in prova: conferma da solo se sano da 15 s
+constexpr uint32_t T_CONFERMA_MAX_MS         = 90000; // non confermato entro 90 s: torna il firmware di prima
 constexpr uint32_t T_BOOTSEL_HOST_MS         = 1000;  // flag BOOTSEL: host USB attivo da almeno 1 s
 constexpr uint32_t T_RSSI_MS                 = 2000;  // RSSI chiesto al chip al massimo ogni 2 s
 constexpr uint32_t T_HEAP_MS                 = 10000; // misura dell'heap libero (solo con l'app aperta)

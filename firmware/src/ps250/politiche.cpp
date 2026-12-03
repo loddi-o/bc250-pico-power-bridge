@@ -26,10 +26,19 @@ bool deve_entrare_in_bootsel(bool armato, uint32_t ms_host_attivo, StatoMacchina
     return armato && ms_host_attivo >= T_BOOTSEL_HOST_MS && pad_connessi == 0 && macchina_spenta(st, sensore_alto);
 }
 
+bool attesa_installazione(bool pronto, StatoMacchina st, bool sensore_alto, int pad_connessi, bool setup_bt) {
+    return pronto && macchina_spenta(st, sensore_alto) && flash_libera(pad_connessi, setup_bt, st);
+}
+
 bool deve_installare(bool pronto, StatoMacchina st, bool sensore_alto, int pad_connessi, bool setup_bt,
-                     uint32_t ms_da_spegnimento, bool subito) {
-    if (!pronto) return false;
-    if (!macchina_spenta(st, sensore_alto)) return false;
-    if (!flash_libera(pad_connessi, setup_bt, st)) return false;
-    return subito || ms_da_spegnimento >= T_INSTALLA_DOPO_SPENTA_MS;
+                     uint32_t ms_da_spegnimento, uint32_t ms_sensore_basso) {
+    if (!attesa_installazione(pronto, st, sensore_alto, pad_connessi, setup_bt)) return false;
+    return ms_da_spegnimento >= T_INSTALLA_DOPO_SPENTA_MS && ms_sensore_basso >= T_INSTALLA_DOPO_SPENTA_MS;
+}
+
+Conferma decidi_conferma(bool sano, uint32_t ms_da_avvio, bool accensione_richiesta, bool flash_libera) {
+    if (sano && accensione_richiesta && ms_da_avvio >= T_CONFERMA_MIN_MS) return Conferma::CONFERMA;
+    if (sano && flash_libera && ms_da_avvio >= T_CONFERMA_MS) return Conferma::CONFERMA;
+    if (ms_da_avvio >= T_CONFERMA_MAX_MS) return Conferma::RINUNCIA;
+    return Conferma::ASPETTA;
 }

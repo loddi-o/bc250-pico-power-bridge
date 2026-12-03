@@ -181,6 +181,8 @@ target_sources(ds5-bridge PRIVATE
         src/weblog.cpp
         src/ps250/aggiornamento.cpp
         src/ps250/alimentazione.cpp
+        src/ps250/audio_solo_dlb.cpp
+        src/ps250/banco_flash_ps250.c
         src/ps250/bootsel_gesti.cpp
         src/ps250/caricamento.cpp
         src/ps250/combo_pad.cpp
@@ -188,6 +190,7 @@ target_sources(ds5-bridge PRIVATE
         src/ps250/led_effetti.cpp
         src/ps250/led_tasto.cpp
         src/ps250/log_ps250.cpp
+        src/ps250/modalita_audio.cpp
         src/ps250/pb_dongle_dlb.cpp
         src/ps250/politiche.cpp
         src/ps250/power_bridge.cpp
@@ -473,7 +476,45 @@ if(WAKE_DEBUG)
     )
 endif()
 
-set(VERSION "ps250-dev" CACHE STRING "Program version string")
+# Versione PS250: PS250_VERSIONE (es. 0.5.0) diventa
+#   - il nome mostrato da app e plugin: "PS250 0.5.0 (AAAA-MM-GG HH:MM)", data UTC della build
+#     (PS250_DATA la fissa, per build riproducibili);
+#   - la versione dell'IMAGE_DEF (MAJOR = 100 * x + y, MINOR = z) che il bootrom confronta fra
+#     gli slot A e B: deve crescere a ogni rilascio.
+set(PS250_VERSIONE "0.5.0" CACHE STRING "Versione PS250 (x.y.z)")
+set(PS250_DATA "" CACHE STRING "Data della build (AAAA-MM-GG HH:MM, UTC); vuota = adesso")
+if (NOT PS250_VERSIONE MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    message(FATAL_ERROR "PS250_VERSIONE deve essere x.y.z, non '${PS250_VERSIONE}'")
+endif ()
+math(EXPR PS250_VER_MAJOR "${CMAKE_MATCH_1} * 100 + ${CMAKE_MATCH_2}")
+set(PS250_VER_MINOR ${CMAKE_MATCH_3})
+if (PS250_DATA STREQUAL "")
+    string(TIMESTAMP PS250_DATA "%Y-%m-%d %H:%M" UTC)
+endif ()
+set(VERSION "PS250 ${PS250_VERSIONE} (${PS250_DATA})" CACHE STRING "Program version string" FORCE)
+string(LENGTH "${VERSION}" PS250_LUNGHEZZA)
+if (PS250_LUNGHEZZA GREATER 31)
+    message(FATAL_ERROR "nome della versione troppo lungo per INFO (31 caratteri): ${VERSION}")
+endif ()
+message(STATUS "PS250: ${VERSION}, IMAGE_DEF ${PS250_VER_MAJOR}.${PS250_VER_MINOR}")
+
+# Solo per le prove al banco, mai in una release (docs/AGGIORNAMENTO.md). Un firmware installato
+# che non si conferma: "mai-sano" non si dichiara mai sano, dopo 90 s torna quello di prima;
+# "blocco" si blocca appena avviato in prova, scatta il watchdog. "accesa": un Pico senza BC250
+# legge GP26 alto, cosi' tiene connessi i controller (prove di modalita' audio e latenza).
+set(PS250_PROVA_BANCO "" CACHE STRING "Solo banco: vuoto, mai-sano, blocco o accesa")
+if (PS250_PROVA_BANCO STREQUAL "mai-sano")
+    target_compile_definitions(ds5-bridge PRIVATE PS250_PROVA_BANCO=1)
+elseif (PS250_PROVA_BANCO STREQUAL "blocco")
+    target_compile_definitions(ds5-bridge PRIVATE PS250_PROVA_BANCO=2)
+elseif (PS250_PROVA_BANCO STREQUAL "accesa")
+    target_compile_definitions(ds5-bridge PRIVATE PS250_PROVA_BANCO=3)
+elseif (NOT PS250_PROVA_BANCO STREQUAL "")
+    message(FATAL_ERROR "PS250_PROVA_BANCO: vuoto, mai-sano, blocco o accesa, non '${PS250_PROVA_BANCO}'")
+endif ()
+if (NOT PS250_PROVA_BANCO STREQUAL "")
+    message(WARNING "PS250: FIRMWARE DI PROVA (${PS250_PROVA_BANCO}), non pubblicarlo")
+endif ()
 
 pico_set_program_name(ds5-bridge "PS250")
 pico_set_program_description(ds5-bridge "PS250: DS5-Linux-Bridge v2.3.0-beta.1 senza WiFi + power bridge BC250")
@@ -504,6 +545,18 @@ target_link_libraries(ds5-bridge
         opus
 )
 
+# PS250 0.5: slot A/B del bootrom (vedi src/ps250/aggiornamento.cpp).
+#   - TBYB: un firmware installato parte in prova e si conferma da solo (rom_explicit_buy);
+#   - hash SHA-256 e versione nell'IMAGE_DEF ("picotool seal" in coda alla build): uno slot
+#     scritto a meta' non parte mai, e il bootrom sceglie lo slot con la versione piu' alta;
+#   - gli abbinamenti BTstack si leggono a indirizzo fisico (banco_flash_ps250.c).
+# Da qui escono le immagini di aggiornamento; migrazione dalla 0.4 e ripristino le costruisce
+# strumenti/artefatti.py.
+target_compile_definitions(ds5-bridge PRIVATE PICO_CRT0_IMAGE_TYPE_TBYB=1)
+pico_hash_binary(ds5-bridge)
+pico_set_binary_version(ds5-bridge MAJOR ${PS250_VER_MAJOR} MINOR ${PS250_VER_MINOR})
+target_link_options(ds5-bridge PRIVATE "LINKER:--wrap=pico_flash_bank_instance")
+
 pico_add_extra_outputs(ds5-bridge)
 
 # OTA image-size guard: the OTA scheme stages the downloaded image at flash
@@ -521,12 +574,12 @@ if (ENABLE_OTA)
         COMMENT "OTA size guard: image must fit below the 2 MB staging offset"
         VERBATIM)
 else ()
-    # PS250: stesso limite per l'aggiornamento dall'app (area di appoggio da 2 MB alla
-    # configurazione): un firmware piu' grande non si potrebbe installare senza BOOTSEL.
+    # PS250: l'immagine deve stare nello slot B (il piu' piccolo, 0x202000-0x3FC000): un
+    # firmware piu' grande non si potrebbe installare senza BOOTSEL.
     add_custom_command(TARGET ds5-bridge POST_BUILD
         COMMAND ${CMAKE_COMMAND}
             -DBIN=$<TARGET_FILE_DIR:ds5-bridge>/ds5-bridge.bin
-            -DLIMIT=2080768
+            -DLIMIT=2072576
             -P ${CMAKE_SOURCE_DIR}/cmake/ota_size_check.cmake
         COMMENT "PS250: l'immagine deve stare nell'area di appoggio dell'aggiornamento"
         VERBATIM)

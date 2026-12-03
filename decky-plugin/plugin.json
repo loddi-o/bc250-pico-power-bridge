@@ -1,0 +1,16 @@
+{
+  "name": "BC-250 Pico Bridge",
+  "author": "loddi-o",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "controllers",
+      "battery",
+      "dualsense",
+      "bc250",
+      "firmware"
+    ],
+    "description": "Battery of the DualSense connected through the BC-250 Pico Power Bridge in the SteamOS top bar, audio-only mode, paired controllers, bridge settings and safe firmware updates (PS250)."
+  }
+}

@@ -1,3 +1,6 @@
 *.bak
 .DS_Store
 __pycache__/
+recovery/windows/bin/
+recovery/windows/obj/
+recovery/out/

@@ -31,6 +31,23 @@ CRITICHE = [
     'usb_variant_task',
 ]
 
+# Modifiche PS250 previste nei percorsi critici, scritte istruzione per istruzione: la funzione
+# PS250 deve essere il riferimento con questa sola sostituzione (offset dei salti e delle costanti
+# a parte). Tutto il resto deve restare identico.
+#   state_get: la riga dello stato si legge da una tabella di puntatori (righe_al_pad) invece di
+#   calcolarla come state + slot*63. Una lettura al posto di moltiplicazione e somma: stesso
+#   numero di istruzioni. La modalita' solo audio cambia solo il puntatore del suo slot.
+SOSTITUZIONI = {
+    'state_get': (['rsb\tr3, r3, r3, lsl #6', 'add\tr1, r3'], ['ldr.w\tr1, [r1, r3, lsl #2]']),
+}
+
+# Funzioni che nel riferimento esistono solo inline (il linker toglie la copia fuori linea, che
+# nessuno chiama) e che PS250 chiama da fuori. La copia in piu' non cambia quelle inline, che
+# restano confrontate dentro le funzioni che le contengono (on_bt_data, state_push_to_bt).
+COPIE_FUORI_LINEA = {
+    'state_push_slot_to_bt': 'chiamata dalla modalita\' solo audio',
+}
+
 INDIRIZZO = re.compile(r'\b(?:0x)?[12]00[0-9a-f]{5}\b')
 
 
@@ -110,6 +127,26 @@ def normalizza_main(istruzioni):
     return risultato
 
 
+def senza_offset(istruzioni):
+    """Offset dei salti interni e delle costanti normalizzati, riempitivi (nop) tolti."""
+    risultato = []
+    for i in istruzioni:
+        if i == 'nop':
+            continue
+        i = re.sub(r'<[^<>]*\+0x[0-9a-f]+>', '<+OFF>', i)
+        risultato.append(re.sub(r'\[pc, #\d+\]', '[pc, #OFF]', i))
+    return risultato
+
+
+def sostituisci(istruzioni, vecchie, nuove):
+    """Le istruzioni con la sequenza 'vecchie' sostituita da 'nuove' (una volta sola), o None."""
+    trovate = [k for k in range(len(istruzioni) - len(vecchie) + 1) if istruzioni[k:k + len(vecchie)] == vecchie]
+    if len(trovate) != 1:
+        return None
+    k = trovate[0]
+    return istruzioni[:k] + nuove + istruzioni[k + len(vecchie):]
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--solo-heap':
         print(f'[PS250] heap libero (regione fra .bss e stack): {heap(sys.argv[2]):,} byte'.replace(',', '.'))
@@ -130,6 +167,14 @@ def main():
             continue
         if a == b:
             print(f'        {nome:<34} {len(a):>10}  identica')
+            continue
+        if nome in SOSTITUZIONI and a and b:
+            attesa = sostituisci(a, *SOSTITUZIONI[nome])
+            if attesa is not None and senza_offset(attesa) == senza_offset(b):
+                print(f'        {nome:<34} {len(a):>10}  modifica prevista ({len(b)} istruzioni in PS250)')
+                continue
+        if nome in COPIE_FUORI_LINEA and not a and b:
+            print(f'        {nome:<34} {"-":>10}  solo inline nel riferimento; copia fuori linea {COPIE_FUORI_LINEA[nome]}')
             continue
         diverse += 1
         print(f'        {nome:<34} {len(a or []):>10}  DIVERSA ({len(b or [])} istruzioni in PS250)')

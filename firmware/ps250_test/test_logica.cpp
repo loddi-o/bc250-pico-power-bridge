@@ -4,6 +4,7 @@
 // con tempo simulato. Si compila sul PC con -DPB_TEST_HOST (strumenti/prova_logica.ps1).
 //
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -15,6 +16,7 @@
 #include "combo_pad.h"
 #include "conta_click.h"
 #include "led_effetti.h"
+#include "modalita_audio.h"
 #include "pb_config.h"
 #include "politiche.h"
 #include "protocollo.h"
@@ -581,6 +583,29 @@ void test_led_aggiornamento() {
     VERIFICA(luminosita_permille(ModoLed::AGGIORNAMENTO, 100, 0) == 1000);
     VERIFICA(luminosita_permille(ModoLed::AGGIORNAMENTO, 600, 0) == 0);
     VERIFICA(luminosita_permille(ModoLed::AGGIORNAMENTO, 1100, 0) == 1000);
+    // installazione: vince su tutto, anche sul caricamento
+    VERIFICA(scegli_modo(true, true, 0, 0, true, true, true) == ModoLed::INSTALLAZIONE);
+    VERIFICA(scegli_modo(false, false, 0, 0, false, false, true) == ModoLed::INSTALLAZIONE);
+    VERIFICA(scegli_modo(false, false, 0, 0xFFFFFFFFu, false, true, false) == ModoLed::AGGIORNAMENTO);
+    // 3 lampi da 120 ms con 120 ms di buio, poi 760 ms spento; periodo 1480 ms
+    VERIFICA(T_CICLO_INSTALLAZIONE_MS == 1480);
+    const uint32_t accesi[] = {0, 119, 240, 359, 480, 599};
+    const uint32_t spenti[] = {120, 239, 360, 479, 600, 719, 720, 1000, 1479};
+    bool ok = true;
+    for (uint32_t ciclo = 0; ciclo < 3; ciclo++) {
+        for (uint32_t t : accesi) ok = ok && luminosita_permille(ModoLed::INSTALLAZIONE, ciclo * 1480 + t, 0) == 1000;
+        for (uint32_t t : spenti) ok = ok && luminosita_permille(ModoLed::INSTALLAZIONE, ciclo * 1480 + t, 0) == 0;
+    }
+    VERIFICA(ok);
+    // conto dei lampi in un ciclo: esattamente 3 fronti di salita
+    int lampi = 0;
+    uint16_t prima = 0;
+    for (uint32_t t = 0; t < T_CICLO_INSTALLAZIONE_MS; t++) {
+        const uint16_t l = luminosita_permille(ModoLed::INSTALLAZIONE, t, 0);
+        if (l && !prima) lampi++;
+        prima = l;
+    }
+    VERIFICA(lampi == 3);
 }
 
 // --- Click del tasto BOOTSEL (letto ogni 100 ms) ------------------------------
@@ -668,15 +693,375 @@ void test_politiche() {
     VERIFICA(!deve_entrare_in_bootsel(true, H, StatoMacchina::ACCENSIONE, false, 0));
     VERIFICA(!deve_entrare_in_bootsel(true, H, StatoMacchina::SPENTA, true, 0));        // GP26 alto
     VERIFICA(!deve_entrare_in_bootsel(true, H, StatoMacchina::SPENTA, false, 1));
-    // installazione: pronto, macchina spenta da 5 s, nessun controller
-    VERIFICA(!deve_installare(false, StatoMacchina::PAUSA, false, 0, false, 60000, false));
-    VERIFICA(!deve_installare(true, StatoMacchina::ACCESA, true, 0, false, 60000, false));
-    VERIFICA(!deve_installare(true, StatoMacchina::PAUSA, false, 0, false, T_INSTALLA_DOPO_SPENTA_MS - 1, false));
-    VERIFICA(deve_installare(true, StatoMacchina::PAUSA, false, 0, false, T_INSTALLA_DOPO_SPENTA_MS, false));
-    VERIFICA(deve_installare(true, StatoMacchina::SPENTA, false, 0, false, 0, true));    // INSTALLA_ORA
-    VERIFICA(!deve_installare(true, StatoMacchina::SPENTA, false, 1, false, 60000, true));
-    VERIFICA(!deve_installare(true, StatoMacchina::RIAVVIO, false, 0, false, 60000, true));
-    VERIFICA(!deve_installare(true, StatoMacchina::SPENTA, false, 0, true, 60000, true));
+    // installazione: pronto, macchina spenta, nessun controller; GP8 basso E GP26 basso da 10 s
+    const uint32_t T = T_INSTALLA_DOPO_SPENTA_MS;
+    VERIFICA(T >= 10000);
+    VERIFICA(!deve_installare(false, StatoMacchina::PAUSA, false, 0, false, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::ACCESA, true, 0, false, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::PAUSA, false, 0, false, T - 1, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::PAUSA, false, 0, false, 60000, T - 1));  // GP26 risalito da poco
+    VERIFICA(deve_installare(true, StatoMacchina::PAUSA, false, 0, false, T, T));
+    VERIFICA(deve_installare(true, StatoMacchina::SPENTA, false, 0, false, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::SPENTA, false, 1, false, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::RIAVVIO, false, 0, false, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::SPENTA, false, 0, true, 60000, 60000));
+    VERIFICA(!deve_installare(true, StatoMacchina::ACCENSIONE, false, 0, false, 60000, 60000));
+    // attesa (anello a 3 lampi): stesse condizioni, senza il tempo
+    VERIFICA(attesa_installazione(true, StatoMacchina::PAUSA, false, 0, false));
+    VERIFICA(!attesa_installazione(false, StatoMacchina::PAUSA, false, 0, false));
+    VERIFICA(!attesa_installazione(true, StatoMacchina::IN_SPEGNIMENTO, false, 0, false));
+    VERIFICA(!attesa_installazione(true, StatoMacchina::PAUSA, true, 0, false));
+    VERIFICA(!attesa_installazione(true, StatoMacchina::SPENTA, false, 1, false));
+    // conferma del firmware in prova
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MS, false, true) == Conferma::CONFERMA);
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MS - 1, false, true) == Conferma::ASPETTA);
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MS, false, false) == Conferma::ASPETTA);      // controller connesso
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MIN_MS, true, false) == Conferma::CONFERMA);  // accensione chiesta
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MIN_MS - 1, true, true) == Conferma::ASPETTA);
+    VERIFICA(decidi_conferma(false, T_CONFERMA_MS, true, true) == Conferma::ASPETTA);       // non sano
+    VERIFICA(decidi_conferma(false, T_CONFERMA_MAX_MS - 1, true, true) == Conferma::ASPETTA);
+    VERIFICA(decidi_conferma(false, T_CONFERMA_MAX_MS, true, true) == Conferma::RINUNCIA);
+    VERIFICA(decidi_conferma(true, T_CONFERMA_MAX_MS, false, false) == Conferma::RINUNCIA);
+    VERIFICA(T_CONFERMA_MIN_MS < T_CONFERMA_MS && T_CONFERMA_MS < T_CONFERMA_MAX_MS);
+}
+
+void test_accensione_bloccata() {
+    printf("[test] firmware in prova: accensione in attesa della conferma\n");
+    {   // tasto a macchina spenta: niente GP8 finche' bloccata, poi subito
+        SimAlim s;
+        s.a.avvia(false, s.ora);
+        s.a.blocca_accensione(true);
+        s.a.evento_tasto(EventoTasto::PRESSIONE, s.ora);
+        s.passa(5000);
+        VERIFICA(!s.az.gp8 && s.a.stato() == StatoMacchina::SPENTA && s.a.accensione_in_attesa());
+        s.a.blocca_accensione(false);
+        s.passa(100);
+        VERIFICA(s.az.gp8 && s.a.stato() == StatoMacchina::ACCENSIONE && !s.a.accensione_in_attesa());
+    }
+    {   // controller connesso durante la prova
+        SimAlim s;
+        s.a.avvia(false, s.ora);
+        s.a.blocca_accensione(true);
+        s.a.controller_connesso(false, s.ora);
+        s.passa(20000);
+        VERIFICA(!s.az.gp8 && s.a.accensione_in_attesa());
+        s.a.blocca_accensione(false);
+        s.passa(100);
+        VERIFICA(s.az.gp8);
+    }
+    {   // senza richieste, lo sblocco non accende niente
+        SimAlim s;
+        s.a.avvia(false, s.ora);
+        s.a.blocca_accensione(true);
+        s.passa(1000);
+        s.a.blocca_accensione(false);
+        s.passa(1000);
+        VERIFICA(!s.az.gp8 && s.a.stato() == StatoMacchina::SPENTA);
+    }
+    {   // non bloccata: come prima (tasto = accensione immediata)
+        SimAlim s;
+        s.a.avvia(false, s.ora);
+        s.a.evento_tasto(EventoTasto::PRESSIONE, s.ora);
+        VERIFICA(s.az.gp8 && s.a.stato() == StatoMacchina::ACCENSIONE);
+    }
+}
+
+// Immagine finta con blocchi PICOBIN: un blocco all'inizio e uno in fondo, collegati ad anello,
+// come escono da "picotool seal" (pico-sdk boot/picobin.h).
+struct ImmagineFinta {
+    std::vector<uint8_t> b;
+    explicit ImmagineFinta(uint32_t dim) : b(dim, 0xEE) {}
+    void parola(uint32_t off, uint32_t v) {
+        for (int i = 0; i < 4; i++) b[off + i] = static_cast<uint8_t>(v >> (8 * i));
+    }
+    // Scrive un blocco e restituisce l'offset dopo la fine.
+    uint32_t blocco(uint32_t off, uint32_t successivo, uint16_t tipo, bool versione, bool hash, uint16_t maj = 5,
+                    uint16_t min = 0) {
+        uint32_t p = off;
+        parola(p, 0xffffded3u); p += 4;
+        const uint32_t inizio_item = p;
+        parola(p, 0x42u | 1u << 8 | static_cast<uint32_t>(tipo) << 16); p += 4;      // IMAGE_TYPE
+        if (versione) { parola(p, 0x48u | 2u << 8); parola(p + 4, static_cast<uint32_t>(maj) << 16 | min); p += 8; }
+        if (hash) {
+            parola(p, 0x47u | 2u << 8); parola(p + 4, 0x00010001u); p += 8;            // HASH_DEF
+            parola(p, 0x4bu | 9u << 8); p += 4; for (int i = 0; i < 8; i++) { parola(p, 0x11111111u * i); p += 4; }
+        }
+        parola(p, 0xffu | ((p - inizio_item) / 4) << 8); p += 4;                      // LAST
+        parola(p, static_cast<uint32_t>(static_cast<int32_t>(successivo) - static_cast<int32_t>(off))); p += 4;
+        parola(p, 0xab123579u); p += 4;
+        return p;
+    }
+};
+
+void test_blocchi_immagine() {
+    printf("[test] blocchi PICOBIN dell'immagine (slot A/B)\n");
+    const uint16_t TBYB = 0x9021, NORMALE = 0x1021;   // EXE, ARM sicuro, RP2350 (+ TBYB)
+    const uint32_t DIM = 64 * 1024, FINE = DIM - 256;
+    {   // immagine di aggiornamento: TBYB, hash e versione nell'ultimo blocco
+        ImmagineFinta im(DIM);
+        im.parola(0, 0x20082000u); im.parola(4, 0x10000101u);
+        im.blocco(0x138, FINE, TBYB, false, false);
+        im.blocco(FINE, 0x138, TBYB, true, true, 5, 1);
+        const InfoImmagine i = leggi_info_immagine(im.b.data(), DIM);
+        VERIFICA(i.trovata && i.tbyb && i.hash && i.versione && i.major == 5 && i.minor == 1);
+        VERIFICA(i.offset_image_def == FINE && i.tipo == TBYB);
+        VERIFICA(immagine_ab_valida(i, DIM, DIM));
+        VERIFICA(!immagine_ab_valida(i, DIM, DIM - 1));                 // non sta nella partizione
+        VERIFICA(!immagine_ab_valida(i, 1000, DIM));                    // troppo piccola
+    }
+    {   // stessa immagine confermata (TBYB tolto dall'ultimo blocco): valida ma non per l'aggiornamento
+        ImmagineFinta im(DIM);
+        im.blocco(0x138, FINE, TBYB, false, false);
+        im.blocco(FINE, 0x138, NORMALE, true, true);
+        const InfoImmagine i = leggi_info_immagine(im.b.data(), DIM);
+        VERIFICA(i.trovata && !i.tbyb && i.hash);
+        VERIFICA(!immagine_ab_valida(i, DIM, DIM));
+    }
+    {   // firmware 0.4.3: un solo blocco senza hash ne' versione
+        ImmagineFinta im(DIM);
+        im.blocco(0x138, 0x138, NORMALE, false, false);
+        const InfoImmagine i = leggi_info_immagine(im.b.data(), DIM);
+        VERIFICA(i.trovata && !i.hash && !i.versione && !i.tbyb);
+        VERIFICA(!immagine_ab_valida(i, DIM, DIM));
+    }
+    {   // RISC-V o non sicuro: rifiutata
+        ImmagineFinta im(DIM);
+        im.blocco(0x138, FINE, TBYB, false, false);
+        im.blocco(FINE, 0x138, TBYB | 0x0100, true, true);
+        VERIFICA(!immagine_ab_valida(leggi_info_immagine(im.b.data(), DIM), DIM, DIM));
+        ImmagineFinta im2(DIM);
+        im2.blocco(0x138, FINE, TBYB, false, false);
+        im2.blocco(FINE, 0x138, (TBYB & ~0x0030) | 0x0010, true, true);
+        VERIFICA(!immagine_ab_valida(leggi_info_immagine(im2.b.data(), DIM), DIM, DIM));
+    }
+    {   // immagine tagliata (scritta a meta'): il blocco in fondo non c'e', il giro non si chiude
+        ImmagineFinta im(DIM);
+        im.blocco(0x138, FINE, TBYB, false, false);
+        im.blocco(FINE, 0x138, TBYB, true, true);
+        VERIFICA(!leggi_info_immagine(im.b.data(), FINE).trovata);
+        std::fill(im.b.begin() + FINE, im.b.end(), 0xFF);               // settore finale cancellato
+        VERIFICA(!leggi_info_immagine(im.b.data(), DIM).trovata);
+    }
+    {   // niente blocchi, flash vuota, giro senza fine, link fuori dall'immagine
+        std::vector<uint8_t> vuota(DIM, 0xFF);
+        VERIFICA(!leggi_info_immagine(vuota.data(), DIM).trovata);
+        ImmagineFinta im(DIM);
+        im.blocco(0x100, 0x200, TBYB, false, false);
+        im.blocco(0x200, 0x300, TBYB, false, false);
+        im.blocco(0x300, 0x200, TBYB, true, true);                      // torna al secondo, non al primo
+        VERIFICA(!leggi_info_immagine(im.b.data(), DIM).trovata);
+        ImmagineFinta im2(DIM);
+        im2.blocco(0x100, DIM + 0x1000, TBYB, true, true);
+        VERIFICA(!leggi_info_immagine(im2.b.data(), DIM).trovata);
+    }
+    {   // capienza del caricamento: cambia con la partizione libera
+        const uint8_t sha[32] = {};
+        Caricamento c(2u * 1024 * 1024, 1000);
+        c.imposta_capacita(PS250_IMMAGINE_MAX);
+        VERIFICA(c.capacita() == PS250_IMMAGINE_MAX);
+        VERIFICA(c.inizia(PS250_IMMAGINE_MAX + 1, sha) == ERR_DIMENSIONE);
+        VERIFICA(c.inizia(PS250_IMMAGINE_MAX, sha) == ERR_NESSUNO);
+    }
+    // disposizione degli slot
+    VERIFICA(PS250_PART_B_INIZIO == 0x200000 + 0x2000);   // migrazione: l'immagine appoggiata cade all'inizio di B
+    VERIFICA(PS250_IMMAGINE_MAX == 0x1FA000 && PS250_PART_A_FINE - PS250_PART_A_INIZIO >= PS250_IMMAGINE_MAX);
+}
+
+// --- Modalita' solo audio --------------------------------------------------------------------
+
+ImpostazioniAudioSolo imp_audio(uint8_t effetto, uint8_t r, uint8_t g, uint8_t b, uint8_t vel, uint8_t lum) {
+    ImpostazioniAudioSolo i = impostazioni_audio_predefinite();
+    i.effetto = effetto;
+    i.rgb[0] = r; i.rgb[1] = g; i.rgb[2] = b;
+    i.velocita = vel;
+    i.luminosita = lum;
+    return i;
+}
+
+bool uguale(Rgb a, uint8_t r, uint8_t g, uint8_t b) { return a.r == r && a.g == g && a.b == b; }
+
+void test_effetti_audio() {
+    printf("[test] modalita' solo audio: effetti\n");
+    VERIFICA(periodo_effetto_ms(1) == 6000 && periodo_effetto_ms(10) == 1500 && periodo_effetto_ms(5) == 4000);
+    VERIFICA(periodo_effetto_ms(0) == 6000 && periodo_effetto_ms(200) == 1500);
+    VERIFICA(impostazioni_audio_valide(impostazioni_audio_predefinite()));
+    {
+        ImpostazioniAudioSolo i = impostazioni_audio_predefinite();
+        VERIFICA(i.luminosita == 40 && i.secondi == 3 && i.combo == USCITA_L1_R1_CROCE);
+        i.effetto = PS250_N_EFFETTI;      VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.velocita = 0;      VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.velocita = 11;     VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.luminosita = 0;    VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.luminosita = 101;  VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.secondi = 1;       VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.secondi = 6;       VERIFICA(!impostazioni_audio_valide(i));
+        i = impostazioni_audio_predefinite(); i.combo = PS250_N_COMBO_USCITA; VERIFICA(!impostazioni_audio_valide(i));
+    }
+    // fisso: colore per luminosita', sempre uguale
+    const ImpostazioniAudioSolo fisso = imp_audio(EFF_FISSO, 200, 100, 50, 5, 50);
+    VERIFICA(uguale(colore_effetto(fisso, 0), 100, 50, 25) && uguale(colore_effetto(fisso, 123457), 100, 50, 25));
+    VERIFICA(uguale(colore_effetto(imp_audio(EFF_FISSO, 255, 255, 255, 1, 100), 9), 255, 255, 255));
+    VERIFICA(!effetto_animato(EFF_FISSO) && effetto_animato(EFF_RESPIRO) && effetto_animato(EFF_PULSAZIONE_RGB));
+    // respiro: 5% all'inizio del periodo, pieno a meta', fra i due sempre
+    const ImpostazioniAudioSolo resp = imp_audio(EFF_RESPIRO, 0, 0, 255, 1, 100);
+    VERIFICA(colore_effetto(resp, 0).b == 13 && colore_effetto(resp, 3000).b == 255 && colore_effetto(resp, 6000).b == 13);
+    bool ok = true;
+    for (uint32_t t = 0; t < 12000; t += 7) {
+        const Rgb c = colore_effetto(resp, t);
+        if (c.r || c.g || c.b < 12) ok = false;
+    }
+    VERIFICA(ok);
+    // pulsazione: sale in 15% del periodo, poi scende
+    const ImpostazioniAudioSolo puls = imp_audio(EFF_PULSAZIONE, 255, 0, 0, 1, 100);
+    VERIFICA(colore_effetto(puls, 0).r == 0 && colore_effetto(puls, 900).r == 255);
+    VERIFICA(colore_effetto(puls, 450).r == 128 && colore_effetto(puls, 5990).r <= 6);
+    VERIFICA(colore_effetto(puls, 2000).r < colore_effetto(puls, 1200).r);
+    // arcobaleno: un giro di tinta in due periodi
+    const ImpostazioniAudioSolo arc = imp_audio(EFF_ARCOBALENO, 1, 2, 3, 1, 100);
+    VERIFICA(uguale(colore_effetto(arc, 0), 255, 0, 0));
+    VERIFICA(uguale(colore_effetto(arc, 4000), 0, 255, 0));        // 120 gradi
+    VERIFICA(uguale(colore_effetto(arc, 8000), 0, 0, 255));        // 240 gradi
+    VERIFICA(uguale(colore_effetto(arc, 12000), 255, 0, 0));
+    // arcobaleno che respira: tinta ferma per un periodo, poi +60 gradi
+    const ImpostazioniAudioSolo arcr = imp_audio(EFF_ARCOBALENO_RESPIRO, 0, 0, 0, 1, 100);
+    VERIFICA(uguale(colore_effetto(arcr, 3000), 255, 0, 0) && uguale(colore_effetto(arcr, 9000), 255, 255, 0));
+    VERIFICA(uguale(colore_effetto(arcr, 6000 * 6 + 3000), 255, 0, 0));
+    // pulsazione RGB: rosso, verde, blu
+    const ImpostazioniAudioSolo prgb = imp_audio(EFF_PULSAZIONE_RGB, 0, 0, 0, 10, 100);   // periodo 1500
+    VERIFICA(uguale(colore_effetto(prgb, 225), 255, 0, 0) && uguale(colore_effetto(prgb, 1725), 0, 255, 0));
+    VERIFICA(uguale(colore_effetto(prgb, 3225), 0, 0, 255) && uguale(colore_effetto(prgb, 4725), 255, 0, 0));
+    // la luminosita' scala tutto (1% di 255 = 3)
+    VERIFICA(uguale(colore_effetto(imp_audio(EFF_ARCOBALENO, 0, 0, 0, 1, 1), 0), 3, 0, 0));
+}
+
+void test_report_neutro() {
+    printf("[test] modalita' solo audio: report verso l'host\n");
+    uint8_t r[AUDIO_REPORT_LEN];
+    for (unsigned i = 0; i < sizeof(r); i++) r[i] = static_cast<uint8_t>(0x30 + i);
+    r[7] = 0xF3; r[8] = 0xFF; r[9] = 0x07; r[32] = 0x05; r[36] = 0x7F;
+    uint8_t prima[AUDIO_REPORT_LEN];
+    memcpy(prima, r, sizeof(r));
+    neutralizza_report(r);
+    VERIFICA(r[0] == 0x80 && r[1] == 0x80 && r[2] == 0x80 && r[3] == 0x80 && r[4] == 0 && r[5] == 0);
+    VERIFICA(r[7] == 0x08 && r[8] == 0 && r[9] == 0 && r[10] == 0);
+    VERIFICA(r[15] == 0x01 && r[17] == 0x0e && r[19] == 0xef && r[26] == 0xf0);
+    VERIFICA(r[32] == 0x85 && r[33] == 0 && r[35] == 0 && r[36] == 0xFF && r[37] == 0 && r[39] == 0);
+    // restano: contatore (6), tempi (11-14, 27-31), batteria (52), jack (53), il resto
+    bool restano = r[6] == prima[6];
+    for (unsigned i = 11; i <= 14; i++) restano = restano && r[i] == prima[i];
+    for (unsigned i = 27; i <= 31; i++) restano = restano && r[i] == prima[i];
+    for (unsigned i = 40; i < AUDIO_REPORT_LEN; i++) restano = restano && r[i] == prima[i];
+    VERIFICA(restano && r[52] == prima[52] && r[53] == prima[53]);
+    // gia' neutro: non cambia piu'
+    uint8_t due[AUDIO_REPORT_LEN];
+    memcpy(due, r, sizeof(r));
+    neutralizza_report(due);
+    VERIFICA(memcmp(due, r, sizeof(r)) == 0);
+
+    // tasti
+    VERIFICA(leggi_tasti(0, 0, 0x08, 0, 0).premuti == 0);
+    VERIFICA(leggi_tasti(AUDIO_GRILLETTO_RILASCIATO - 1, 3, 0x08, 0, 0).premuti == 0);
+    VERIFICA(leggi_tasti(AUDIO_GRILLETTO_RILASCIATO, 0, 0x08, 0, 0).premuti == TA_L2);
+    VERIFICA(leggi_tasti(0, 0, 0x28, 0x03, 0).premuti == (TA_L1 | TA_R1 | TA_CROCE));
+    VERIFICA(leggi_tasti(0, 0, 0x02, 0, 0).premuti == TA_CROCE_DIREZIONALE);
+    VERIFICA(leggi_tasti(0, 0, 0x88, 0, 0x07).premuti == (TA_TRIANGOLO | TA_PS | TA_TOUCHPAD | TA_MUTO));
+    VERIFICA(leggi_tasti(0, 0, 0x58, 0xF0, 0).premuti == (TA_QUADRATO | TA_CERCHIO | TA_CREATE | TA_OPTIONS | TA_L3 | TA_R3));
+    // preset
+    const TastiPad l1r1x = leggi_tasti(0, 0, 0x28, 0x03, 0);
+    VERIFICA(combo_uscita_premuta(USCITA_L1_R1_CROCE, l1r1x) && !combo_uscita_premuta(USCITA_L1_R1_TRIANGOLO, l1r1x));
+    VERIFICA(!combo_uscita_premuta(USCITA_L1_R1_CROCE, leggi_tasti(0, 0, 0x28, 0x01, 0)));          // manca R1
+    VERIFICA(!combo_uscita_premuta(USCITA_L1_R1_CROCE, leggi_tasti(0, 0, 0x28, 0x03, 0x01)));       // con PS
+    VERIFICA(!combo_uscita_premuta(USCITA_L1_R1_CROCE, leggi_tasti(0, 0, 0x28, 0x13, 0)));          // con Create
+    VERIFICA(combo_uscita_premuta(USCITA_L1_R1_CROCE, leggi_tasti(0, 0, 0x20, 0x03, 0)));           // + croce dir.
+    VERIFICA(combo_uscita_premuta(USCITA_L1_R1_TRIANGOLO, leggi_tasti(0, 0, 0x88, 0x03, 0)));
+    VERIFICA(combo_uscita_premuta(USCITA_L2_R2_CROCE, leggi_tasti(SOGLIA_GRILLETTO, 255, 0x28, 0x0C, 0)));
+    VERIFICA(!combo_uscita_premuta(USCITA_L2_R2_CROCE, leggi_tasti(SOGLIA_GRILLETTO - 1, 255, 0x28, 0x0C, 0)));
+    VERIFICA(combo_uscita_premuta(USCITA_L3_R3_OPTIONS, leggi_tasti(0, 0, 0x08, 0xE0, 0)));
+    VERIFICA(!combo_uscita_premuta(USCITA_L3_R3_OPTIONS, leggi_tasti(0, 0, 0x08, 0xE0, 0x01)));     // PS+Options
+    VERIFICA(!combo_uscita_premuta(PS250_N_COMBO_USCITA, l1r1x));
+    // le combinazioni di sistema della PS250 non fanno uscire
+    VERIFICA(!combo_uscita_premuta(USCITA_L1_R1_CROCE, leggi_tasti(0, 0, 0x08, 0x33, 0)));          // spegnimento
+    VERIFICA(!combo_uscita_premuta(USCITA_L2_R2_CROCE, leggi_tasti(255, 255, 0x08, 0x3C, 0)));      // riavvio
+}
+
+void test_stato_audio() {
+    printf("[test] modalita' solo audio: entrata e uscita\n");
+    const TastiPad niente = leggi_tasti(0, 0, 0x08, 0, 0);
+    const TastiPad combo = leggi_tasti(0, 0, 0x28, 0x03, 0);
+    const TastiPad croce = leggi_tasti(0, 0, 0x28, 0, 0);
+    {   // percorso completo, combinazione predefinita 3 s
+        ModalitaAudio m;
+        VERIFICA(m.fase() == ModalitaAudio::Fase::SPENTA && !m.input_neutro() && !m.stato_sostituito());
+        VERIFICA(m.stato_protocollo() == AUDIO_SPENTA && m.slot() == 0xFF);
+        m.entra(2, 1000);
+        VERIFICA(m.fase() == ModalitaAudio::Fase::ATTIVA && m.input_neutro() && m.stato_sostituito() && m.slot() == 2);
+        VERIFICA(m.stato_protocollo() == AUDIO_ATTIVA && m.avanzamento_pct(1000) == 0);
+        VERIFICA(m.aggiorna(niente, 2000) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(combo, 5000) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.fase() == ModalitaAudio::Fase::COMBO_TENUTA && m.stato_protocollo() == AUDIO_USCITA);
+        VERIFICA(m.avanzamento_pct(6500) == 50);
+        // giallo a 4 Hz dall'inizio della combinazione
+        VERIFICA(uguale(m.colore(5000), 255, 200, 0) && uguale(m.colore(5124), 255, 200, 0));
+        VERIFICA(uguale(m.colore(5125), 0, 0, 0) && uguale(m.colore(5250), 255, 200, 0));
+        VERIFICA(m.aggiorna(combo, 7999) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(combo, 8000) == ModalitaAudio::Evento::USCITA);
+        VERIFICA(m.fase() == ModalitaAudio::Fase::ATTESA_RILASCIO && m.input_neutro() && !m.stato_sostituito());
+        VERIFICA(m.stato_protocollo() == AUDIO_SPENTA && m.avanzamento_pct(9000) == 100);
+        VERIFICA(m.aggiorna(combo, 9000) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(croce, 9100) == ModalitaAudio::Evento::NESSUNO);   // ancora un tasto giu'
+        VERIFICA(m.aggiorna(niente, 9200) == ModalitaAudio::Evento::FINITA);
+        VERIFICA(m.fase() == ModalitaAudio::Fase::SPENTA && !m.input_neutro() && m.slot() == 0xFF);
+        VERIFICA(m.aggiorna(combo, 20000) == ModalitaAudio::Evento::NESSUNO);   // spenta: niente
+    }
+    {   // combinazione lasciata prima del tempo: torna l'effetto
+        ModalitaAudio m;
+        m.entra(0, 0);
+        m.aggiorna(combo, 100);
+        VERIFICA(m.aggiorna(combo, 3000) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(croce, 3050) == ModalitaAudio::Evento::NESSUNO && m.fase() == ModalitaAudio::Fase::ATTIVA);
+        VERIFICA(m.avanzamento_pct(3050) == 0);
+        m.aggiorna(combo, 3100);     // riparte da capo
+        VERIFICA(m.aggiorna(combo, 6099) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(combo, 6100) == ModalitaAudio::Evento::USCITA);
+    }
+    {   // secondi e preset dalle impostazioni, anche a modalita' attiva
+        ModalitaAudio m;
+        ImpostazioniAudioSolo i = impostazioni_audio_predefinite();
+        i.combo = USCITA_L3_R3_OPTIONS;
+        i.secondi = 5;
+        VERIFICA(m.imposta(i));
+        m.entra(1, 0);
+        const TastiPad l3r3o = leggi_tasti(0, 0, 0x08, 0xE0, 0);
+        m.aggiorna(combo, 10);
+        VERIFICA(m.fase() == ModalitaAudio::Fase::ATTIVA);                    // l'altra combinazione non vale
+        m.aggiorna(l3r3o, 100);
+        VERIFICA(m.aggiorna(l3r3o, 5099) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(l3r3o, 5100) == ModalitaAudio::Evento::USCITA);
+        i.secondi = 9;
+        VERIFICA(!m.imposta(i) && m.impostazioni().secondi == 5);            // rifiutate, restano le vecchie
+    }
+    {   // uscita dall'app: aspetta comunque i tasti lasciati
+        ModalitaAudio m;
+        m.entra(0, 0);
+        VERIFICA(m.esci(10) == ModalitaAudio::Evento::USCITA && m.input_neutro() && !m.stato_sostituito());
+        VERIFICA(m.esci(20) == ModalitaAudio::Evento::NESSUNO);
+        VERIFICA(m.aggiorna(niente, 30) == ModalitaAudio::Evento::FINITA);
+        VERIFICA(m.esci(40) == ModalitaAudio::Evento::NESSUNO);
+    }
+    {   // interruzione (pad disconnesso): tutto subito, la prossima connessione e' normale
+        ModalitaAudio m;
+        m.entra(0, 0);
+        m.aggiorna(combo, 100);
+        m.interrompi();
+        VERIFICA(m.fase() == ModalitaAudio::Fase::SPENTA && !m.input_neutro() && m.slot() == 0xFF);
+        VERIFICA(m.aggiorna(niente, 200) == ModalitaAudio::Evento::NESSUNO);
+    }
+    {   // l'effetto parte dall'ingresso nella modalita'
+        ModalitaAudio m;
+        VERIFICA(m.imposta(imp_audio(EFF_PULSAZIONE, 255, 0, 0, 1, 100)));
+        m.entra(0, 50000);
+        VERIFICA(m.colore(50000).r == 0 && m.colore(50900).r == 255);
+    }
 }
 
 // --- Caricamento di un firmware -------------------------------------------------
@@ -841,6 +1226,11 @@ int esegui_test_logica() {
     test_conta_click();
     test_politiche();
     test_caricamento();
+    test_accensione_bloccata();
+    test_blocchi_immagine();
+    test_effetti_audio();
+    test_report_neutro();
+    test_stato_audio();
     test_coda_uart();
     printf("[test] %d controlli, %d falliti: %s\n", controlli, fallimenti, fallimenti ? "ERRORE" : "OK");
     return fallimenti;

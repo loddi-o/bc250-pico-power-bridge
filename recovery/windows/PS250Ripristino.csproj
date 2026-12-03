@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Portable recovery tool for Windows: one .exe, .NET Framework 4.8 (built into Windows 10 and 11).
+    It copies the bundled ps250-X.Y.Z-ripristino.uf2 onto the "RP2350" drive of a Pico in BOOTSEL.
+      dotnet build -c Release -p:RipristinoUf2=path/to/ps250-X.Y.Z-ripristino.uf2 -p:Version=X.Y.Z
+    Builds on Windows and on Linux (reference assemblies from NuGet).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>PS250Ripristino</AssemblyName>
+    <RootNamespace>PS250Ripristino</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version Condition="'$(Version)' == ''">0.0.0</Version>
+    <Product>PS250 Recovery</Product>
+    <Description>Restores the PS250 firmware on a Raspberry Pi Pico 2 W in BOOTSEL</Description>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RipristinoUf2)' != ''">
+    <EmbeddedResource Include="$(RipristinoUf2)" LogicalName="ps250-ripristino.uf2" />
+  </ItemGroup>
+  <Target Name="CheckBundle" BeforeTargets="Build" Condition="'$(RipristinoUf2)' == ''">
+    <Warning Text="RipristinoUf2 not set: the .exe will have no bundled recovery file" />
+  </Target>
+</Project>

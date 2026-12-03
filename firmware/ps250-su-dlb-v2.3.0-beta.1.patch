@@ -26,7 +26,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  if (ENABLE_BATT_LED)
          set(ENABLE_BATT_LED_VALUE 1)
  else ()
-@@ -165,6 +172,39 @@
+@@ -165,6 +172,42 @@
          src/ram_mem.c
  )
  
@@ -39,6 +39,8 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 +        src/weblog.cpp
 +        src/ps250/aggiornamento.cpp
 +        src/ps250/alimentazione.cpp
++        src/ps250/audio_solo_dlb.cpp
++        src/ps250/banco_flash_ps250.c
 +        src/ps250/bootsel_gesti.cpp
 +        src/ps250/caricamento.cpp
 +        src/ps250/combo_pad.cpp
@@ -46,6 +48,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 +        src/ps250/led_effetti.cpp
 +        src/ps250/led_tasto.cpp
 +        src/ps250/log_ps250.cpp
++        src/ps250/modalita_audio.cpp
 +        src/ps250/pb_dongle_dlb.cpp
 +        src/ps250/politiche.cpp
 +        src/ps250/power_bridge.cpp
@@ -66,12 +69,32 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  # MULTI_SLOT_COUNT reaches every source (btstack_config.h / tusb_config.h /
  # slots.h mirror a =1 fallback for safety). Global add_compile_definitions is
  # NOT enough: BTstack + TinyUSB sources compile inside the ds5-bridge target
-@@ -433,9 +473,10 @@
+@@ -433,9 +476,30 @@
      )
  endif()
  
 -set(VERSION "dev" CACHE STRING "Program version string")
-+set(VERSION "ps250-dev" CACHE STRING "Program version string")
++# Versione PS250: PS250_VERSIONE (es. 0.5.0) diventa
++#   - il nome mostrato da app e plugin: "PS250 0.5.0 (AAAA-MM-GG HH:MM)", data UTC della build
++#     (PS250_DATA la fissa, per build riproducibili);
++#   - la versione dell'IMAGE_DEF (MAJOR = 100 * x + y, MINOR = z) che il bootrom confronta fra
++#     gli slot A e B: deve crescere a ogni rilascio.
++set(PS250_VERSIONE "0.5.0" CACHE STRING "Versione PS250 (x.y.z)")
++set(PS250_DATA "" CACHE STRING "Data della build (AAAA-MM-GG HH:MM, UTC); vuota = adesso")
++if (NOT PS250_VERSIONE MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
++    message(FATAL_ERROR "PS250_VERSIONE deve essere x.y.z, non '${PS250_VERSIONE}'")
++endif ()
++math(EXPR PS250_VER_MAJOR "${CMAKE_MATCH_1} * 100 + ${CMAKE_MATCH_2}")
++set(PS250_VER_MINOR ${CMAKE_MATCH_3})
++if (PS250_DATA STREQUAL "")
++    string(TIMESTAMP PS250_DATA "%Y-%m-%d %H:%M" UTC)
++endif ()
++set(VERSION "PS250 ${PS250_VERSIONE} (${PS250_DATA})" CACHE STRING "Program version string" FORCE)
++string(LENGTH "${VERSION}" PS250_LUNGHEZZA)
++if (PS250_LUNGHEZZA GREATER 31)
++    message(FATAL_ERROR "nome della versione troppo lungo per INFO (31 caratteri): ${VERSION}")
++endif ()
++message(STATUS "PS250: ${VERSION}, IMAGE_DEF ${PS250_VER_MAJOR}.${PS250_VER_MINOR}")
  
 -pico_set_program_name(ds5-bridge "ds5-bridge")
 +pico_set_program_name(ds5-bridge "PS250")
@@ -79,17 +102,36 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  pico_set_program_version(ds5-bridge "${VERSION}")
  
  # Diagnostics go over UART0 only (GP0 TX, 115200 8N1). No USB stdio: USB-CDC
-@@ -479,6 +520,16 @@
+@@ -463,6 +527,18 @@
+         opus
+ )
+ 
++# PS250 0.5: slot A/B del bootrom (vedi src/ps250/aggiornamento.cpp).
++#   - TBYB: un firmware installato parte in prova e si conferma da solo (rom_explicit_buy);
++#   - hash SHA-256 e versione nell'IMAGE_DEF ("picotool seal" in coda alla build): uno slot
++#     scritto a meta' non parte mai, e il bootrom sceglie lo slot con la versione piu' alta;
++#   - gli abbinamenti BTstack si leggono a indirizzo fisico (banco_flash_ps250.c).
++# Da qui escono le immagini di aggiornamento; migrazione dalla 0.4 e ripristino le costruisce
++# strumenti/artefatti.py.
++target_compile_definitions(ds5-bridge PRIVATE PICO_CRT0_IMAGE_TYPE_TBYB=1)
++pico_hash_binary(ds5-bridge)
++pico_set_binary_version(ds5-bridge MAJOR ${PS250_VER_MAJOR} MINOR ${PS250_VER_MINOR})
++target_link_options(ds5-bridge PRIVATE "LINKER:--wrap=pico_flash_bank_instance")
++
+ pico_add_extra_outputs(ds5-bridge)
+ 
+ # OTA image-size guard: the OTA scheme stages the downloaded image at flash
+@@ -479,6 +555,16 @@
              -P ${CMAKE_SOURCE_DIR}/cmake/ota_size_check.cmake
          COMMENT "OTA size guard: image must fit below the 2 MB staging offset"
          VERBATIM)
 +else ()
-+    # PS250: stesso limite per l'aggiornamento dall'app (area di appoggio da 2 MB alla
-+    # configurazione): un firmware piu' grande non si potrebbe installare senza BOOTSEL.
++    # PS250: l'immagine deve stare nello slot B (il piu' piccolo, 0x202000-0x3FC000): un
++    # firmware piu' grande non si potrebbe installare senza BOOTSEL.
 +    add_custom_command(TARGET ds5-bridge POST_BUILD
 +        COMMAND ${CMAKE_COMMAND}
 +            -DBIN=$<TARGET_FILE_DIR:ds5-bridge>/ds5-bridge.bin
-+            -DLIMIT=2080768
++            -DLIMIT=2072576
 +            -P ${CMAKE_SOURCE_DIR}/cmake/ota_size_check.cmake
 +        COMMENT "PS250: l'immagine deve stare nell'area di appoggio dell'aggiornamento"
 +        VERBATIM)
@@ -99,26 +141,50 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/src/audio.cpp b/src/audio.cpp
 --- a/src/audio.cpp
 +++ b/src/audio.cpp
-@@ -73,6 +73,10 @@
+@@ -73,12 +73,31 @@
      bt_write(tier_audio_slot(), pkt, sizeof(pkt));
  }
  
+-void audio_set_mic_active(bool active) {
 +bool audio_mic_attivo() {
 +    return mic_active;
 +}
 +
- void audio_set_mic_active(bool active) {
++// PS250: il microfono segue l'host (mic_richiesto), tranne in modalita' solo audio (mic_bloccato).
++static bool mic_richiesto = false;
++static bool mic_bloccato = false;
++
++static void applica_mic() {
++    const bool active = mic_richiesto && !mic_bloccato;
      if (mic_active == active) return;
      mic_active = active;
+     send_mic_transport_status();
+ }
+ 
++void audio_set_mic_active(bool active) {
++    mic_richiesto = active;
++    applica_mic();
++}
++
++void audio_blocca_mic(bool bloccato) {
++    mic_bloccato = bloccato;
++    applica_mic();
++}
++
+ void audio_loop() {
+     // Sync UAC mute status to local state if host changes it
+     if (mute[1] != g_last_uac_mute) {
 diff -ruN a/src/audio.h b/src/audio.h
 --- a/src/audio.h
 +++ b/src/audio.h
-@@ -12,6 +12,8 @@
+@@ -12,6 +12,10 @@
  void core1_entry();
  void set_headset(bool state);
  void audio_set_mic_active(bool active);
 +// PS250: l'host ha aperto il microfono del DualSense (per lo stato nell'app).
 +bool audio_mic_attivo();
++// PS250: modalita' solo audio, il DualSense non manda il microfono anche se l'host lo apre.
++void audio_blocca_mic(bool bloccato);
  void mic_add_queue(uint8_t *data);
  
  #endif //DS5_BRIDGE_AUDIO_H
@@ -244,10 +310,32 @@ diff -ruN a/src/bt.cpp b/src/bt.cpp
      get_feature_data(slot, 0x09, 20);
      get_feature_data(slot, 0x20, 64);
      get_feature_data(slot, 0x22, 64);
+@@ -1723,6 +1770,12 @@
+     get_feature_data(slot, 0x70, 64);
+ }
+ 
++// PS250: modalita' solo audio. I tasti non si usano, ma il pad non va scollegato per inattivita'.
++void bt_slot_segna_attivita(uint8_t slot) {
++    if (slot >= BT_MAX_SLOTS) return;
++    slots[slot].inactive_time = get_absolute_time();
++}
++
+ void bt_slot_power_off(uint8_t slot) {
+     // DualSense feature report 0x08 ("Set USB Settings 1") accepts a
+     // sub-command at byte 0; sub-command 0x02 is power-off, equivalent to
 diff -ruN a/src/bt.h b/src/bt.h
 --- a/src/bt.h
 +++ b/src/bt.h
-@@ -138,4 +138,21 @@
+@@ -91,6 +91,8 @@
+ // don't sit awake until their idle timers fire.
+ void bt_dualsense_power_off();
+ 
++// PS250: azzera il conto dell'inattivita' dello slot (modalita' solo audio).
++void bt_slot_segna_attivita(uint8_t slot);
+ // Power off a single slot's controller (bond kept; it reconnects on the next
+ // PS press). No-op for empty slots.
+ void bt_slot_power_off(uint8_t slot);
+@@ -138,4 +140,21 @@
  // from the HID-open hot path). Call every main-loop iteration.
  void bt_blacklist_persist_if_dirty();
  
@@ -272,7 +360,15 @@ diff -ruN a/src/bt.h b/src/bt.h
 diff -ruN a/src/config.cpp b/src/config.cpp
 --- a/src/config.cpp
 +++ b/src/config.cpp
-@@ -93,6 +93,9 @@
+@@ -3,6 +3,7 @@
+ //
+ 
+ #include "config.h"
++#include "ps250/flash_fisica.h"
+ 
+ #include <cmath>
+ #include <cstddef> // offsetof
+@@ -93,6 +94,9 @@
  static_assert(offsetof(Config_body, multi_enabled) == 235);
  static_assert(offsetof(Config_body, weblog_enabled) == 236);
  static_assert(offsetof(Config_body, wifi_auth_mode) == 237);
@@ -282,7 +378,17 @@ diff -ruN a/src/config.cpp b/src/config.cpp
  
  // CRC over the first `len` bytes of the body. `len` is the stored size, so an
  // older/shorter blob still validates against the bytes it actually wrote.
-@@ -208,6 +211,10 @@
+@@ -125,7 +129,8 @@
+ }
+ 
+ const Config *flash_config() {
+-  return reinterpret_cast<const Config *>(XIP_BASE + CONFIG_FLASH_OFFSET);
++  // PS250: indirizzo fisico, il firmware gira in una partizione (ps250/flash_fisica.h).
++  return reinterpret_cast<const Config *>(PS250_FLASH_FISICA(CONFIG_FLASH_OFFSET));
+ }
+ 
+ void config_valid() {
+@@ -208,6 +213,10 @@
    if (body->wifi_auth_mode > CONFIG_WIFI_AUTH_WPA3) {
      body->wifi_auth_mode = CONFIG_WIFI_AUTH_WPA2;
    }
@@ -293,7 +399,7 @@ diff -ruN a/src/config.cpp b/src/config.cpp
  }
  
  // Reset the in-RAM config to all defaults (does NOT touch flash). Most fields
-@@ -448,6 +455,11 @@
+@@ -448,6 +457,11 @@
    config.body.wifi_provisioned = (config.body.wifi_ssid[0] != '\0') ? 1 : 0;
  }
  
@@ -335,6 +441,28 @@ diff -ruN a/src/config.h b/src/config.h
  
  // Bond-name table (nicknames keyed by Bluetooth address). These mutate the
  // in-RAM config; the caller persists with config_save() when ready.
+diff -ruN a/src/flash_safety.cpp b/src/flash_safety.cpp
+--- a/src/flash_safety.cpp
++++ b/src/flash_safety.cpp
+@@ -22,6 +22,7 @@
+ // blacklist) and config_save().
+ 
+ #include "flash_safety.h"
++#include "ps250/flash_fisica.h"
+ 
+ #include <cstdio>
+ #include <cstring>
+@@ -126,8 +127,9 @@
+     // runs during cyw43_arch_init() and the post-init log shows bank0 valid.
+     const uint32_t bank_size = PICO_FLASH_BANK_TOTAL_SIZE / 2u;
+     for (uint32_t b = 0; b < 2; b++) {
++        // PS250: indirizzo fisico, il firmware gira in una partizione (ps250/flash_fisica.h).
+         const uint8_t *hdr = reinterpret_cast<const uint8_t *>(
+-            XIP_BASE + PICO_FLASH_BANK_STORAGE_OFFSET + b * bank_size);
++            PS250_FLASH_FISICA(PICO_FLASH_BANK_STORAGE_OFFSET + b * bank_size));
+         const bool valid = memcmp(hdr, "BTstack", 7) == 0;
+         printf("[TLV] %s: bank%u @0x%08x %s hdr=%02x%02x%02x%02x%02x%02x%02x epoch=%u\n",
+                when, (unsigned) b,
 diff -ruN a/src/main.cpp b/src/main.cpp
 --- a/src/main.cpp
 +++ b/src/main.cpp
@@ -380,7 +508,24 @@ diff -ruN a/src/main.cpp b/src/main.cpp
 diff -ruN a/src/state_mgr.cpp b/src/state_mgr.cpp
 --- a/src/state_mgr.cpp
 +++ b/src/state_mgr.cpp
-@@ -89,12 +89,30 @@
+@@ -50,6 +50,16 @@
+ static bool hid_mic_muted = false;
+ static uint8_t state[BT_MAX_SLOTS][63]{};
+ 
++// PS250: la riga che state_get() manda al pad di ogni slot. E' state[slot], tranne per lo slot in
++// modalita' solo audio (state_sostituisci_riga). Inizializzata a tempo di compilazione.
++struct RigheAlPad {
++    const uint8_t *riga[BT_MAX_SLOTS];
++    constexpr RigheAlPad() : riga{} {
++        for (int i = 0; i < BT_MAX_SLOTS; i++) riga[i] = state[i];
++    }
++};
++static constinit RigheAlPad righe_al_pad;
++
+ static void apply_effective_mute() {
+     const bool effective =
+         uac_mic_muted ||
+@@ -89,12 +99,30 @@
      apply_effective_mute();
  }
  
@@ -411,10 +556,38 @@ diff -ruN a/src/state_mgr.cpp b/src/state_mgr.cpp
  }
  
  void state_init() {
+@@ -104,6 +132,12 @@
+     state_reset_mute();
+ }
+ 
++// PS250: lo stato dell'host di uno slot, senza la sostituzione della modalita' solo audio.
++void state_get_host(uint8_t slot, uint8_t *data) {
++    if (slot >= BT_MAX_SLOTS) return;
++    memcpy(data, state[slot], sizeof(state[0]));
++}
++
+ void state_get(uint8_t slot, uint8_t *data, const uint8_t size) {
+     if (slot >= BT_MAX_SLOTS) return;
+     if (size > sizeof(state[0])) {
+@@ -113,7 +147,13 @@
+                size, static_cast<unsigned>(sizeof(state[0])));
+         return;
+     }
+-    memcpy(data, state[slot], size);
++    // PS250: la riga dalla tabella (e' state[slot], o quella della modalita' solo audio).
++    memcpy(data, righe_al_pad.riga[slot], size);
++}
++
++void state_sostituisci_riga(uint8_t slot, const uint8_t *riga) {
++    if (slot >= BT_MAX_SLOTS) return;
++    righe_al_pad.riga[slot] = riga ? riga : state[slot];
+ }
+ 
+ void state_update(uint8_t slot, const uint8_t *data, const uint8_t size) {
 diff -ruN a/src/state_mgr.h b/src/state_mgr.h
 --- a/src/state_mgr.h
 +++ b/src/state_mgr.h
-@@ -15,6 +15,9 @@
+@@ -15,10 +15,18 @@
  // the next controller seated there doesn't inherit the previous pad's
  // rumble/trigger/lightbar state.
  void state_slot_reset(uint8_t slot);
@@ -424,6 +597,15 @@ diff -ruN a/src/state_mgr.h b/src/state_mgr.h
  // Copy the cached 63-byte state for `slot` into `data` (which must be at
  // least `size` bytes). Despite the historical name, this is a *getter* — host
  // inputs go through state_update(), not here.
+ void state_get(uint8_t slot, uint8_t *data, uint8_t size);
++// PS250: la riga dell'host (63 byte), anche con la modalita' solo audio attiva.
++void state_get_host(uint8_t slot, uint8_t *data);
++// PS250: modalita' solo audio. state_get() manda al pad di `slot` questa riga da 63 byte al posto
++// dello stato dell'host (che resta aggiornato e torna con nullptr). Solo dal core 0.
++void state_sostituisci_riga(uint8_t slot, const uint8_t *riga);
+ void state_update(uint8_t slot, const uint8_t *data, uint8_t size);
+ 
+ // Shared effective/ownership state for hybrid muting. Mute is an audio-path
 diff -ruN a/src/usb_descriptors.cpp b/src/usb_descriptors.cpp
 --- a/src/usb_descriptors.cpp
 +++ b/src/usb_descriptors.cpp

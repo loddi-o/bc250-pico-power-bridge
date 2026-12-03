@@ -3,6 +3,7 @@
 //
 
 #include "config.h"
+#include "ps250/flash_fisica.h"
 
 #include <cmath>
 #include <cstddef> // offsetof
@@ -128,7 +129,8 @@ static void sanitize_hostname(char *host) {
 }
 
 const Config *flash_config() {
-  return reinterpret_cast<const Config *>(XIP_BASE + CONFIG_FLASH_OFFSET);
+  // PS250: indirizzo fisico, il firmware gira in una partizione (ps250/flash_fisica.h).
+  return reinterpret_cast<const Config *>(PS250_FLASH_FISICA(CONFIG_FLASH_OFFSET));
 }
 
 void config_valid() {

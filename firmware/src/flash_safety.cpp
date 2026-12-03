@@ -22,6 +22,7 @@
 // blacklist) and config_save().
 
 #include "flash_safety.h"
+#include "ps250/flash_fisica.h"
 
 #include <cstdio>
 #include <cstring>
@@ -126,8 +127,9 @@ void flash_safety_log_btstack_bank(const char *when) {
     // runs during cyw43_arch_init() and the post-init log shows bank0 valid.
     const uint32_t bank_size = PICO_FLASH_BANK_TOTAL_SIZE / 2u;
     for (uint32_t b = 0; b < 2; b++) {
+        // PS250: indirizzo fisico, il firmware gira in una partizione (ps250/flash_fisica.h).
         const uint8_t *hdr = reinterpret_cast<const uint8_t *>(
-            XIP_BASE + PICO_FLASH_BANK_STORAGE_OFFSET + b * bank_size);
+            PS250_FLASH_FISICA(PICO_FLASH_BANK_STORAGE_OFFSET + b * bank_size));
         const bool valid = memcmp(hdr, "BTstack", 7) == 0;
         printf("[TLV] %s: bank%u @0x%08x %s hdr=%02x%02x%02x%02x%02x%02x%02x epoch=%u\n",
                when, (unsigned) b,
